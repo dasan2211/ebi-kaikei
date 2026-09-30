@@ -14,6 +14,15 @@ const REPORT_WHERE: &str = "
     AND (?3 IS NULL OR je.transaction_date <= ?3)
     AND (?4 IS NULL OR je.status = ?4)";
 
+const FINANCIAL_REPORT_WHERE: &str = "
+    je.book_id = ?1
+    AND (?2 IS NULL OR je.transaction_date >= ?2)
+    AND (?3 IS NULL OR je.transaction_date <= ?3)
+    AND (
+        ((?4 IS NULL OR ?4 = 'posted') AND je.status IN ('posted', 'reversed'))
+        OR (?4 IN ('draft', 'reversed') AND je.status = ?4)
+    )";
+
 const JOURNAL_SEARCH_WHERE: &str = "
     AND (?5 IS NULL OR je.description LIKE ?5 ESCAPE '\\'
         OR EXISTS (
@@ -62,8 +71,11 @@ const TRIAL_BALANCE_CTE: &str = "
         LEFT JOIN journal_lines jl ON jl.account_id = a.id
         LEFT JOIN journal_entries je ON je.id = jl.entry_id
             AND je.book_id = ?1
-            AND (?4 IS NULL OR je.status = ?4)
-        WHERE ba.book_id = ?1 AND ba.is_active = 1 AND a.is_active = 1
+            AND (
+                ((?4 IS NULL OR ?4 = 'posted') AND je.status IN ('posted', 'reversed'))
+                OR (?4 IN ('draft', 'reversed') AND je.status = ?4)
+            )
+        WHERE ba.book_id = ?1
         GROUP BY a.id, a.code, a.name, a.account_type
     ), trial_rows AS (
         SELECT account_id, account_code, account_name, account_type,
@@ -241,7 +253,11 @@ pub fn list_general_ledger(
              FROM journal_lines jl
              INNER JOIN journal_entries je ON je.id = jl.entry_id
              WHERE je.book_id = ?1 AND je.transaction_date < ?2
-               AND (?3 IS NULL OR je.status = ?3) AND jl.account_id = ?4",
+               AND (
+                   ((?3 IS NULL OR ?3 = 'posted') AND je.status IN ('posted', 'reversed'))
+                   OR (?3 IN ('draft', 'reversed') AND je.status = ?3)
+               )
+               AND jl.account_id = ?4",
             params![
                 book_id,
                 start_date,
@@ -260,7 +276,7 @@ pub fn list_general_ledger(
                 COALESCE(SUM(CASE WHEN jl.side = 'credit' THEN jl.amount_minor ELSE 0 END), 0)
          FROM journal_lines jl
          INNER JOIN journal_entries je ON je.id = jl.entry_id
-         WHERE {REPORT_WHERE} AND jl.account_id = ?5"
+         WHERE {FINANCIAL_REPORT_WHERE} AND jl.account_id = ?5"
     );
     let (total_debit_minor, total_credit_minor): (i64, i64) = connection.query_row(
         &summary_sql,
@@ -277,7 +293,7 @@ pub fn list_general_ledger(
         "SELECT COUNT(*)
          FROM journal_lines jl
          INNER JOIN journal_entries je ON je.id = jl.entry_id
-         WHERE {REPORT_WHERE} AND jl.account_id = ?5 {LEDGER_SEARCH_WHERE}"
+         WHERE {FINANCIAL_REPORT_WHERE} AND jl.account_id = ?5 {LEDGER_SEARCH_WHERE}"
     );
     let total: i64 = connection.query_row(
         &count_sql,
@@ -312,7 +328,7 @@ pub fn list_general_ledger(
                    END AS balance_change
             FROM journal_lines jl
             INNER JOIN journal_entries je ON je.id = jl.entry_id
-            WHERE {REPORT_WHERE} AND jl.account_id = ?5
+            WHERE {FINANCIAL_REPORT_WHERE} AND jl.account_id = ?5
         ), balanced_lines AS (
             SELECT *, ?10 + SUM(balance_change) OVER (
                 ORDER BY transaction_date, created_at, entry_id, line_number, line_id

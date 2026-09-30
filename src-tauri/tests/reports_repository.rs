@@ -73,6 +73,16 @@ fn page_request(limit: u32, offset: u32) -> ReportPageRequest {
     }
 }
 
+fn post_book_entries(connection: &Connection, book_id: &str) {
+    connection
+        .execute(
+            "UPDATE journal_entries SET status = 'posted', posted_at = CURRENT_TIMESTAMP
+             WHERE book_id = ?1 AND status = 'draft'",
+            [book_id],
+        )
+        .expect("帳簿内の下書きを確定");
+}
+
 #[test]
 fn dashboard_summary_uses_the_selected_book_and_period() {
     let (_directory, mut connection) = setup();
@@ -269,6 +279,7 @@ fn report_search_matches_entry_accounts_and_literal_wildcards() {
         Side::Credit,
         300,
     );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
 
     let literal_percent = reports_repository::list_journal_book(
         &connection,
@@ -335,6 +346,7 @@ fn general_ledger_calculates_running_balance_before_pagination() {
         Side::Credit,
         300,
     );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
 
     let result = reports_repository::list_general_ledger(
         &connection,
@@ -381,6 +393,7 @@ fn general_ledger_carries_the_balance_before_the_start_date() {
         Side::Credit,
         300,
     );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
 
     let result = reports_repository::list_general_ledger(
         &connection,
@@ -452,6 +465,7 @@ fn trial_balance_calculates_opening_movements_and_closing_balances() {
         Side::Debit,
         5_000,
     );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
 
     let result = reports_repository::get_trial_balance(
         &connection,
@@ -532,6 +546,170 @@ fn trial_balance_filters_journal_entry_status() {
 }
 
 #[test]
+fn financial_reports_include_reversed_posted_entries_but_exclude_drafts_by_default() {
+    let (_directory, mut connection) = setup();
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-01-10",
+        "確定して取り消す仕訳",
+        Side::Debit,
+        1_000,
+    );
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-01-11",
+        "下書きは帳簿残高に含めない",
+        Side::Debit,
+        500,
+    );
+    connection
+        .execute(
+            "UPDATE journal_entries SET status = 'posted', posted_at = CURRENT_TIMESTAMP
+             WHERE description = '確定して取り消す仕訳'",
+            [],
+        )
+        .expect("確定仕訳を作成");
+    let original_id: String = connection
+        .query_row(
+            "SELECT id FROM journal_entries WHERE description = '確定して取り消す仕訳'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("確定仕訳ID");
+    journal_repository::reverse_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &original_id,
+        "ja",
+    )
+    .expect("確定仕訳を取り消す");
+
+    let ledger = reports_repository::list_general_ledger(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &GeneralLedgerRequest {
+            account_id: "account-cash".to_owned(),
+            start_date: None,
+            end_date: None,
+            status: None,
+            query: None,
+            limit: None,
+            offset: None,
+        },
+    )
+    .expect("帳簿残高を取得");
+    assert_eq!(ledger.total, 2);
+    assert_eq!(ledger.total_debit_minor, 1_000);
+    assert_eq!(ledger.total_credit_minor, 1_000);
+    assert_eq!(ledger.closing_balance_minor, 0);
+    assert_eq!(ledger.items[0].status, "reversed");
+
+    let posted_ledger = reports_repository::list_general_ledger(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &GeneralLedgerRequest {
+            account_id: "account-cash".to_owned(),
+            start_date: None,
+            end_date: None,
+            status: Some("posted".to_owned()),
+            query: None,
+            limit: None,
+            offset: None,
+        },
+    )
+    .expect("確定済み仕訳で帳簿残高を取得");
+    assert_eq!(posted_ledger.total, 2);
+    assert_eq!(posted_ledger.closing_balance_minor, 0);
+
+    let trial_balance = reports_repository::get_trial_balance(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &page_request(100, 0),
+    )
+    .expect("試算表を取得");
+    assert_eq!(trial_balance.totals.period_debit_minor, 2_000);
+    assert_eq!(trial_balance.totals.period_credit_minor, 2_000);
+    let cash = trial_balance
+        .items
+        .iter()
+        .find(|row| row.account_id == "account-cash")
+        .expect("現金行");
+    assert_eq!(cash.period_debit_minor, 1_000);
+    assert_eq!(cash.period_credit_minor, 1_000);
+
+    let posted_trial_balance = reports_repository::get_trial_balance(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &ReportPageRequest {
+            status: Some("posted".to_owned()),
+            ..page_request(100, 0)
+        },
+    )
+    .expect("確定済み試算表を取得");
+    assert_eq!(
+        (
+            posted_trial_balance.totals.opening_debit_minor,
+            posted_trial_balance.totals.opening_credit_minor,
+            posted_trial_balance.totals.period_debit_minor,
+            posted_trial_balance.totals.period_credit_minor,
+            posted_trial_balance.totals.closing_debit_minor,
+            posted_trial_balance.totals.closing_credit_minor,
+        ),
+        (
+            trial_balance.totals.opening_debit_minor,
+            trial_balance.totals.opening_credit_minor,
+            trial_balance.totals.period_debit_minor,
+            trial_balance.totals.period_credit_minor,
+            trial_balance.totals.closing_debit_minor,
+            trial_balance.totals.closing_credit_minor,
+        )
+    );
+}
+
+#[test]
+fn trial_balance_keeps_inactive_accounts_with_posted_activity() {
+    let (_directory, mut connection) = setup();
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-04-15",
+        "無効化前の備品購入",
+        Side::Credit,
+        750,
+    );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
+    connection
+        .execute(
+            "UPDATE accounts SET is_active = 0 WHERE id = 'account-equipment'",
+            [],
+        )
+        .expect("勘定科目を無効化");
+    connection
+        .execute(
+            "UPDATE book_accounts SET is_active = 0
+             WHERE book_id = ?1 AND account_id = 'account-equipment'",
+            [BUSINESS_BOOK_ID],
+        )
+        .expect("帳簿内の勘定科目を無効化");
+
+    let trial_balance = reports_repository::get_trial_balance(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &page_request(100, 0),
+    )
+    .expect("試算表を取得");
+    let equipment = trial_balance
+        .items
+        .iter()
+        .find(|row| row.account_id == "account-equipment")
+        .expect("無効化後も活動履歴のある備品科目を表示");
+    assert_eq!(equipment.period_debit_minor, 750);
+    assert_eq!(equipment.closing_debit_minor, 750);
+}
+
+#[test]
 fn csv_exports_use_the_same_filtered_report_data() {
     let (_directory, mut connection) = setup();
     save_cash_entry(
@@ -542,6 +720,7 @@ fn csv_exports_use_the_same_filtered_report_data() {
         Side::Debit,
         1_500,
     );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
 
     let journal = csv_export::journal_book(&connection, BUSINESS_BOOK_ID, &page_request(1, 999))
         .expect("export journal CSV");
