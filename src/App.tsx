@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppShell, type PageId } from "./components/AppShell";
-import { useI18n } from "./i18n/context";
+import { LOCALE_STORAGE_KEY, useI18n } from "./i18n/context";
 import { I18nProvider } from "./i18n/I18nProvider";
 import type { Locale } from "./i18n/i18n";
 import { todayLocalDate } from "./lib/local-date";
@@ -44,7 +44,7 @@ function AppContent() {
       .then((status) => {
         if (!active) return;
         setSetupStatus(status);
-        if (status.completed && status.locale) setLocale(status.locale);
+        if (status.completed && status.locale && !window.localStorage.getItem(LOCALE_STORAGE_KEY)) setLocale(status.locale);
       })
       .catch((error: unknown) => {
         if (active) setSetupError(error instanceof Error ? error.message : String(error));

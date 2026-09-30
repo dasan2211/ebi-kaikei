@@ -390,6 +390,15 @@ describe("App", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("book list unavailable");
   });
 
+  it("再起動時は変更した言語を初回セットアップ言語より優先する", async () => {
+    window.localStorage.setItem("ebi-kaikei.locale", "en");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Today's accounting" })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.listBooks).toHaveBeenCalled());
+    expect(window.localStorage.getItem("ebi-kaikei.locale")).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
   it("通常画面の言語切替を端末内へ保存する", async () => {
     const user = userEvent.setup();
     render(<App />);
