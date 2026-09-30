@@ -62,15 +62,40 @@ pub fn tax_summary(
         "tc.ja_name"
     };
     let sql = format!(
-        "SELECT tc.id, tc.code, {name_column}, tc.direction, tc.rate_bps,
-                COALESCE(SUM(jl.amount_minor), 0)
-         FROM journal_lines jl
-         INNER JOIN journal_entries je ON je.id = jl.entry_id
-         INNER JOIN tax_codes tc ON tc.id = jl.tax_code_id
-         WHERE je.book_id = ?1 AND je.status = 'posted'
-           AND je.transaction_date >= ?2 AND je.transaction_date <= ?3
-         GROUP BY tc.id, tc.code, {name_column}, tc.direction, tc.rate_bps
-         ORDER BY tc.code"
+        "WITH classified_tax_lines AS (
+            SELECT tc.id AS tax_code_id, tc.code, {name_column} AS tax_name, tc.rate_bps,
+                   CASE WHEN tc.direction = 'both' THEN
+                       CASE
+                           WHEN a.account_type = 'revenue' THEN 'sales'
+                           WHEN a.account_type = 'expense' THEN 'purchase'
+                           WHEN EXISTS (
+                               SELECT 1
+                               FROM journal_lines context_line
+                               INNER JOIN accounts context_account ON context_account.id = context_line.account_id
+                               WHERE context_line.entry_id = COALESCE(je.reversal_of_entry_id, je.id)
+                                 AND context_account.account_type = 'revenue'
+                           ) THEN 'sales'
+                           ELSE 'purchase'
+                       END
+                       ELSE tc.direction
+                   END AS summary_direction,
+                   jl.side, jl.amount_minor
+            FROM journal_lines jl
+            INNER JOIN journal_entries je ON je.id = jl.entry_id
+            INNER JOIN tax_codes tc ON tc.id = jl.tax_code_id
+            INNER JOIN accounts a ON a.id = jl.account_id
+            WHERE je.book_id = ?1 AND je.status IN ('posted', 'reversed')
+              AND je.transaction_date >= ?2 AND je.transaction_date <= ?3
+        )
+        SELECT tax_code_id, code, tax_name, summary_direction, rate_bps,
+               COALESCE(SUM(CASE
+                   WHEN (summary_direction = 'sales' AND side = 'credit')
+                     OR (summary_direction = 'purchase' AND side = 'debit')
+                   THEN amount_minor ELSE -amount_minor
+               END), 0)
+        FROM classified_tax_lines
+        GROUP BY tax_code_id, code, tax_name, summary_direction, rate_bps
+        ORDER BY code, summary_direction"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params![book_id, start_date, end_date], |row| {

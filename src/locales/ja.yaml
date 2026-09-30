@@ -583,6 +583,11 @@ closing:
     difference: 差引税額
     code: コード
     name: 税区分
+    direction_label: 区分
+    direction:
+      sales: 売上
+      purchase: 仕入・経費
+      both: 売上・仕入
     rate: 税率
     gross: 税込金額
     net: 税抜金額

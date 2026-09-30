@@ -583,6 +583,11 @@ closing:
     difference: Net tax
     code: Code
     name: Tax code
+    direction_label: Type
+    direction:
+      sales: Sales
+      purchase: Purchases and expenses
+      both: Sales and purchases
     rate: Rate
     gross: Gross
     net: Net

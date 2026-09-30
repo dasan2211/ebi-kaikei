@@ -119,7 +119,9 @@ describe("ClosingOperationsPage balance reconciliation", () => {
     mocks.getTaxSummary.mockResolvedValue({
       rows: [
         { taxCodeId: "tax-10", code: "T10", name: "10%", direction: "sales", rateBps: 1000, grossAmountMinor: 11_000, netAmountMinor: 10_000, taxAmountMinor: 1_000 },
-        { taxCodeId: "tax-825", code: "T825", name: "8.25%", direction: "purchase", rateBps: 825, grossAmountMinor: 10_825, netAmountMinor: 10_000, taxAmountMinor: 825 }
+        { taxCodeId: "tax-825", code: "T825", name: "8.25%", direction: "purchase", rateBps: 825, grossAmountMinor: 10_825, netAmountMinor: 10_000, taxAmountMinor: 825 },
+        { taxCodeId: "tax-both", code: "TBOTH", name: "Both direction", direction: "sales", rateBps: 1000, grossAmountMinor: 11_000, netAmountMinor: 10_000, taxAmountMinor: 1_000 },
+        { taxCodeId: "tax-both", code: "TBOTH", name: "Both direction", direction: "purchase", rateBps: 1000, grossAmountMinor: 5_500, netAmountMinor: 5_000, taxAmountMinor: 500 }
       ],
       outputTaxMinor: 1_000,
       inputTaxMinor: 825,
@@ -142,7 +144,10 @@ describe("ClosingOperationsPage balance reconciliation", () => {
     render(<ClosingOperationsPage bookId="book-business-income" fiscalYear={2026} />);
 
     await screen.findByText("パソコン");
+    expect(screen.getByText("closing.tax.direction_label")).toBeInTheDocument();
     expect(screen.getAllByText("8.25%")).toHaveLength(2);
+    expect(screen.getAllByText("closing.tax.direction.sales")).toHaveLength(2);
+    expect(screen.getAllByText("closing.tax.direction.purchase")).toHaveLength(2);
     await user.type(screen.getByLabelText("closing.assets.name"), "追加備品");
     await user.clear(screen.getByLabelText("closing.assets.acquisition_date"));
     await user.type(screen.getByLabelText("closing.assets.acquisition_date"), "2026-08-01");

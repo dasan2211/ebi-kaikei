@@ -53,6 +53,47 @@ fn save_entry(
     .expect("save journal entry")
 }
 
+fn save_tax_entry(
+    connection: &mut Connection,
+    date: &str,
+    account_id: &str,
+    side: Side,
+    balancing_account_id: &str,
+    amount_minor: i64,
+    tax_code_id: &str,
+) -> String {
+    let balancing_side = if side == Side::Debit {
+        Side::Credit
+    } else {
+        Side::Debit
+    };
+    journal_repository::save_draft(
+        connection,
+        BUSINESS_BOOK_ID,
+        &DraftJournalEntry {
+            transaction_date: date.to_owned(),
+            description: "Tax direction test".to_owned(),
+            lines: vec![
+                JournalLine {
+                    account_id: account_id.to_owned(),
+                    side,
+                    amount_minor,
+                    memo: None,
+                    tax_code_id: Some(tax_code_id.to_owned()),
+                },
+                JournalLine {
+                    account_id: balancing_account_id.to_owned(),
+                    side: balancing_side,
+                    amount_minor,
+                    memo: None,
+                    tax_code_id: None,
+                },
+            ],
+        },
+    )
+    .expect("save taxed journal entry")
+}
+
 #[test]
 fn tax_codes_are_effective_dated_and_posted_tax_is_summarized() {
     let (_directory, _path, mut connection) = setup();
@@ -84,6 +125,89 @@ fn tax_codes_are_effective_dated_and_posted_tax_is_summarized() {
     assert_eq!(summary.rows[0].net_amount_minor, 10_000);
     assert_eq!(summary.output_tax_minor, 1_000);
     assert_eq!(summary.difference_minor, 1_000);
+}
+
+#[test]
+fn tax_summary_nets_reversals_and_resolves_both_direction_by_account_type() {
+    let (_directory, _path, mut connection) = setup();
+    connection
+        .execute(
+            "UPDATE tax_codes SET direction = 'both' WHERE id = 'jp-sales-10'",
+            [],
+        )
+        .expect("allow the same tax code for sales and purchases");
+
+    let sale_id = save_tax_entry(
+        &mut connection,
+        "2026-08-13",
+        "account-cash",
+        Side::Debit,
+        "account-sales",
+        11_000,
+        "jp-sales-10",
+    );
+    journal_repository::post_entry(&mut connection, BUSINESS_BOOK_ID, &sale_id).expect("post sale");
+    journal_repository::reverse_entry(&mut connection, BUSINESS_BOOK_ID, &sale_id, "en")
+        .expect("reverse sale");
+
+    let purchase_id = save_tax_entry(
+        &mut connection,
+        "2026-08-14",
+        "account-purchases",
+        Side::Debit,
+        "account-cash",
+        11_000,
+        "jp-sales-10",
+    );
+    journal_repository::post_entry(&mut connection, BUSINESS_BOOK_ID, &purchase_id)
+        .expect("post purchase");
+
+    let draft_id = save_tax_entry(
+        &mut connection,
+        "2026-08-15",
+        "account-purchases",
+        Side::Debit,
+        "account-cash",
+        5_500,
+        "jp-sales-10",
+    );
+    assert!(!draft_id.is_empty());
+    let untaxed_id = save_entry(
+        &mut connection,
+        "2026-08-16",
+        "account-purchases",
+        "account-cash",
+        8_000,
+        None,
+    );
+    journal_repository::post_entry(&mut connection, BUSINESS_BOOK_ID, &untaxed_id)
+        .expect("post entry without a tax code");
+
+    let summary = phase4_repository::tax_summary(
+        &connection,
+        BUSINESS_BOOK_ID,
+        "2026-01-01",
+        "2026-12-31",
+        "en",
+    )
+    .expect("summarize tax");
+    assert_eq!(summary.rows.len(), 2);
+    let sales = summary
+        .rows
+        .iter()
+        .find(|row| row.direction == "sales")
+        .expect("sales row for both-direction code");
+    let purchases = summary
+        .rows
+        .iter()
+        .find(|row| row.direction == "purchase")
+        .expect("purchase row for both-direction code");
+    assert_eq!(sales.gross_amount_minor, 0);
+    assert_eq!(sales.tax_amount_minor, 0);
+    assert_eq!(purchases.gross_amount_minor, 11_000);
+    assert_eq!(purchases.tax_amount_minor, 1_000);
+    assert_eq!(summary.output_tax_minor, 0);
+    assert_eq!(summary.input_tax_minor, 1_000);
 }
 
 #[test]
