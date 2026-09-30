@@ -402,3 +402,24 @@ pub fn complete(connection: &mut Connection, locale: &str) -> AppResult<SetupSta
 }
 
 use rusqlite::OptionalExtension;
+
+pub(crate) fn ensure_missing_accounts(connection: &Connection) -> AppResult<()> {
+    let Some(locale) = status(connection)?.locale else {
+        return Ok(());
+    };
+    for account in DEFAULT_ACCOUNTS {
+        let name = if locale == "en" {
+            account.en_name
+        } else {
+            account.ja_name
+        };
+        let inserted = connection.execute(
+            "INSERT OR IGNORE INTO accounts (id,code,name,account_type,normal_side,created_at,updated_at)
+            VALUES (?1,?2,?3,?4,?5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            params![account.id,account.code,name,account.account_type,account.normal_side])?;
+        if inserted == 1 {
+            connection.execute("INSERT OR IGNORE INTO book_accounts (book_id,account_id,created_at) SELECT id,?1,CURRENT_TIMESTAMP FROM books WHERE is_active=1",[account.id])?;
+        }
+    }
+    Ok(())
+}

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+mod legacy;
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
 pub const LATEST_SCHEMA_VERSION: i64 = 14;
@@ -30,10 +31,11 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
         0 => apply_migration(&mut connection, BASELINE_MIGRATION)?,
+        1..=13 => legacy::upgrade(&mut connection, version)?,
         LATEST_SCHEMA_VERSION => {}
         version => {
             return Err(AppError::Validation(format!(
-                "未対応のデータベーススキーマです（version {version}）。開発用DBを削除して再作成してください"
+                "未対応のデータベーススキーマです（version {version}）。データは保持しています。対応するアプリで開いてください"
             )));
         }
     }
