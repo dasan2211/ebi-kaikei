@@ -244,7 +244,9 @@ export function JournalBookPage({ bookId, fiscalYear }: { bookId: string; fiscal
                     <td>
                       {entry.status === "posted" ? (
                         <div className="journal-row-actions">
-                          <button type="button" onClick={() => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}>{t("journal_book.actions.edit")}</button>
+                          {entry.sourceType === "fixed_asset_depreciation" || entry.sourceType === "inventory_adjustment"
+                            ? <span className="closing-entry-repost-note">{t("journal_book.actions.closing_repost")}</span>
+                            : <button type="button" onClick={() => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}>{t("journal_book.actions.edit")}</button>}
                           <button type="button" className="danger" onClick={() => { setActionError(null); setActionMessage(null); setDeleteTarget(entry); }}>{t("journal_book.actions.delete")}</button>
                         </div>
                       ) : <span className="no-row-actions" aria-label={t("journal_book.actions.unavailable")}>—</span>}

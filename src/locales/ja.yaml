@@ -334,6 +334,7 @@ journal_book:
   actions:
     edit: 編集
     delete: 削除
+    closing_repost: 決算画面で取り消して再計上してください
     unavailable: 確定済み仕訳のみ訂正できます
   edit:
     kicker: CORRECTION ENTRY

@@ -334,6 +334,7 @@ journal_book:
   actions:
     edit: Edit
     delete: Delete
+    closing_repost: Reverse this entry and repost it from Closing
     unavailable: Only posted entries can be corrected
   edit:
     kicker: CORRECTION ENTRY

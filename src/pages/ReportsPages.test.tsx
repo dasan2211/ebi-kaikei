@@ -222,6 +222,25 @@ describe("report pages", () => {
     await waitFor(() => expect(mocks.listJournalBook).toHaveBeenCalledTimes(2));
   });
 
+  it("routes closing entries through reversal and repost instead of generic edit", async () => {
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      items: [
+        { ...journalPage.items[0], id: "depreciation-1", sourceType: "fixed_asset_depreciation" },
+        { ...journalPage.items[0], id: "inventory-1", sourceType: "inventory_adjustment" }
+      ]
+    });
+    render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);
+
+    const table = await screen.findByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    for (const row of rows) {
+      expect(within(row).queryByRole("button", { name: "journal_book.actions.edit" })).not.toBeInTheDocument();
+      expect(within(row).getByText("journal_book.actions.closing_repost")).toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: "journal_book.actions.delete" })).toBeInTheDocument();
+    }
+  });
+
   it("deletes a posted entry by confirming and inserting a reversal", async () => {
     const user = userEvent.setup();
     render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);

@@ -252,6 +252,207 @@ fn fixed_asset_depreciation_posts_one_balanced_entry_per_year() {
 }
 
 #[test]
+fn reversing_depreciation_preserves_history_excludes_it_from_totals_and_allows_reposting() {
+    let (_directory, _path, mut connection) = setup();
+    let asset = phase4_repository::create_fixed_asset(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &CreateFixedAssetRequest {
+            name: "Repostable workstation".to_owned(),
+            asset_account_id: "account-equipment".to_owned(),
+            acquisition_date: "2026-07-01".to_owned(),
+            acquisition_cost_minor: 120_000,
+            residual_value_minor: 0,
+            useful_life_years: 5,
+        },
+    )
+    .expect("create fixed asset");
+    let first =
+        phase4_repository::post_depreciation(&mut connection, BUSINESS_BOOK_ID, &asset.id, 2026)
+            .expect("post original depreciation");
+
+    journal_repository::reverse_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &first.journal_entry_id,
+        "en",
+    )
+    .expect("reverse depreciation entry");
+    let after_reversal = phase4_repository::list_fixed_assets(&connection, BUSINESS_BOOK_ID)
+        .expect("reload fixed assets")
+        .into_iter()
+        .find(|row| row.id == asset.id)
+        .expect("fixed asset");
+    assert_eq!(after_reversal.accumulated_depreciation_minor, 0);
+    let history_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM fixed_asset_depreciations WHERE asset_id = ?1",
+            [&asset.id],
+            |row| row.get(0),
+        )
+        .expect("read depreciation history");
+    assert_eq!(history_count, 1);
+
+    let reposted =
+        phase4_repository::post_depreciation(&mut connection, BUSINESS_BOOK_ID, &asset.id, 2026)
+            .expect("repost depreciation in same year after reversal");
+    assert_ne!(reposted.journal_entry_id, first.journal_entry_id);
+    let current = phase4_repository::list_fixed_assets(&connection, BUSINESS_BOOK_ID)
+        .expect("reload reposted fixed asset")
+        .into_iter()
+        .find(|row| row.id == asset.id)
+        .expect("fixed asset");
+    assert_eq!(current.accumulated_depreciation_minor, 12_000);
+}
+
+#[test]
+fn phase4_entries_require_repost_flow_instead_of_generic_revision() {
+    let (_directory, _path, mut connection) = setup();
+    let asset = phase4_repository::create_fixed_asset(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &CreateFixedAssetRequest {
+            name: "Correctable workstation".to_owned(),
+            asset_account_id: "account-equipment".to_owned(),
+            acquisition_date: "2026-07-01".to_owned(),
+            acquisition_cost_minor: 120_000,
+            residual_value_minor: 0,
+            useful_life_years: 5,
+        },
+    )
+    .expect("create fixed asset");
+    let depreciation =
+        phase4_repository::post_depreciation(&mut connection, BUSINESS_BOOK_ID, &asset.id, 2026)
+            .expect("post depreciation");
+    let replacement = DraftJournalEntry {
+        transaction_date: "2026-12-31".to_owned(),
+        description: "Corrected depreciation".to_owned(),
+        lines: vec![
+            JournalLine {
+                account_id: "account-cash".to_owned(),
+                side: Side::Debit,
+                amount_minor: depreciation.amount_minor,
+                memo: None,
+                tax_code_id: None,
+            },
+            JournalLine {
+                account_id: "account-sales".to_owned(),
+                side: Side::Credit,
+                amount_minor: depreciation.amount_minor,
+                memo: None,
+                tax_code_id: None,
+            },
+        ],
+    };
+
+    let error = journal_repository::revise_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &depreciation.journal_entry_id,
+        "ja",
+        &replacement,
+    )
+    .expect_err("generic revision cannot detach fixed-asset ledger data");
+    assert!(error.to_string().contains("決算画面"));
+    let original_status: String = connection
+        .query_row(
+            "SELECT status FROM journal_entries WHERE id = ?1",
+            [&depreciation.journal_entry_id],
+            |row| row.get(0),
+        )
+        .expect("read original entry status");
+    assert_eq!(original_status, "posted");
+
+    let inventory = phase4_repository::post_inventory_adjustment(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &InventoryAdjustmentRequest {
+            fiscal_year: 2026,
+            count_date: "2026-12-31".to_owned(),
+            beginning_inventory_minor: 20_000,
+            ending_inventory_minor: 30_000,
+        },
+    )
+    .expect("post inventory adjustment");
+    let error = journal_repository::revise_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &inventory.journal_entry_id,
+        "ja",
+        &replacement,
+    )
+    .expect_err("generic revision cannot detach inventory ledger data");
+    assert!(error.to_string().contains("決算画面"));
+    let inventory_status: String = connection
+        .query_row(
+            "SELECT status FROM journal_entries WHERE id = ?1",
+            [&inventory.journal_entry_id],
+            |row| row.get(0),
+        )
+        .expect("read inventory entry status");
+    assert_eq!(inventory_status, "posted");
+}
+
+#[test]
+fn reversing_inventory_count_preserves_history_and_allows_recounting_year() {
+    let (_directory, _path, mut connection) = setup();
+    let purchase_entry = save_entry(
+        &mut connection,
+        "2026-06-01",
+        "account-purchases",
+        "account-cash",
+        100_000,
+        None,
+    );
+    journal_repository::post_entry(&mut connection, BUSINESS_BOOK_ID, &purchase_entry)
+        .expect("post purchase");
+    let request = InventoryAdjustmentRequest {
+        fiscal_year: 2026,
+        count_date: "2026-12-31".to_owned(),
+        beginning_inventory_minor: 20_000,
+        ending_inventory_minor: 30_000,
+    };
+    let first =
+        phase4_repository::post_inventory_adjustment(&mut connection, BUSINESS_BOOK_ID, &request)
+            .expect("post original inventory count");
+    journal_repository::reverse_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        &first.journal_entry_id,
+        "en",
+    )
+    .expect("reverse inventory adjustment");
+
+    assert!(
+        phase4_repository::list_inventory_counts(&connection, BUSINESS_BOOK_ID)
+            .expect("list current inventory counts")
+            .is_empty()
+    );
+    let history_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM inventory_counts WHERE book_id = ?1 AND fiscal_year = 2026",
+            [BUSINESS_BOOK_ID],
+            |row| row.get(0),
+        )
+        .expect("read inventory count history");
+    assert_eq!(history_count, 1);
+
+    let reposted =
+        phase4_repository::post_inventory_adjustment(&mut connection, BUSINESS_BOOK_ID, &request)
+            .expect("repost inventory count in same year after reversal");
+    assert_ne!(reposted.journal_entry_id, first.journal_entry_id);
+    assert_eq!(reposted.cost_of_goods_sold_minor, 90_000);
+    let history_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM inventory_counts WHERE book_id = ?1 AND fiscal_year = 2026",
+            [BUSINESS_BOOK_ID],
+            |row| row.get(0),
+        )
+        .expect("read updated inventory count history");
+    assert_eq!(history_count, 2);
+}
+
+#[test]
 fn inventory_adjustment_posts_periodic_inventory_and_calculates_cogs() {
     let (_directory, _path, mut connection) = setup();
     let purchase_entry = save_entry(

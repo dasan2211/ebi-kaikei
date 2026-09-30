@@ -362,6 +362,19 @@ fn insert_correction(
             "Only posted journal entries can be corrected".into(),
         ));
     }
+    if replacement.is_some()
+        && matches!(
+            source_type.as_str(),
+            "fixed_asset_depreciation" | "inventory_adjustment"
+        )
+    {
+        let message = if locale == "ja" {
+            "この決算仕訳は決算画面で取り消してから再計上してください"
+        } else {
+            "Reverse this closing entry, then repost it from the closing operations page"
+        };
+        return Err(AppError::Validation(message.into()));
+    }
     if source_type == "correction_reversal" {
         let message = if locale == "ja" {
             "取消仕訳を再度取り消すことはできません"

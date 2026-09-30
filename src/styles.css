@@ -355,6 +355,7 @@ tbody tr:hover { background: var(--surface-hover); }
 .journal-row-actions button:hover { border-color: var(--green); }
 .journal-row-actions button.danger { color: var(--danger); }
 .journal-row-actions button.danger:hover { border-color: var(--danger); background: var(--danger-soft); }
+.closing-entry-repost-note { display: block; max-width: 150px; color: var(--muted); font-size: 9px; line-height: 1.4; }
 .no-row-actions { display: block; color: var(--muted); text-align: center; }
 .action-banner { margin: 0 0 14px; padding: 11px 15px; border-left: 3px solid var(--green); font-size: 10px; }
 .action-banner.success { color: var(--green); background: var(--green-soft); }

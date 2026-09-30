@@ -180,10 +180,12 @@ pub fn list_fixed_assets(connection: &Connection, book_id: &str) -> AppResult<Ve
         "SELECT fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
                 fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                 fa.depreciation_method, fa.status,
-                COALESCE(SUM(fad.amount_minor), 0) AS accumulated
+                COALESCE(SUM(CASE WHEN depreciation_entry.status = 'posted'
+                                  THEN fad.amount_minor ELSE 0 END), 0) AS accumulated
          FROM fixed_assets fa
          INNER JOIN accounts a ON a.id = fa.asset_account_id
          LEFT JOIN fixed_asset_depreciations fad ON fad.asset_id = fa.id
+         LEFT JOIN journal_entries depreciation_entry ON depreciation_entry.id = fad.journal_entry_id
          WHERE fa.book_id = ?1
          GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
                   fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
@@ -203,9 +205,23 @@ pub fn post_depreciation(
     if !(1900..=9999).contains(&fiscal_year) {
         return Err(AppError::Validation("Invalid fiscal year".into()));
     }
-    let asset = find_fixed_asset(connection, book_id, asset_id)?;
+    let transaction = connection.transaction()?;
+    let asset = find_fixed_asset(&transaction, book_id, asset_id)?;
     if asset.status != "active" {
         return Err(AppError::Validation("The fixed asset is not active".into()));
+    }
+    let already_posted: i64 = transaction.query_row(
+        "SELECT COUNT(*)
+         FROM fixed_asset_depreciations fad
+         INNER JOIN journal_entries je ON je.id = fad.journal_entry_id
+         WHERE fad.asset_id = ?1 AND fad.fiscal_year = ?2 AND je.status = 'posted'",
+        params![asset_id, fiscal_year],
+        |row| row.get(0),
+    )?;
+    if already_posted != 0 {
+        return Err(AppError::Validation(
+            "Depreciation is already posted for this fixed asset and year".into(),
+        ));
     }
     let acquisition = validate_date(&asset.acquisition_date)?;
     if fiscal_year < acquisition.year() as i64 {
@@ -227,7 +243,6 @@ pub fn post_depreciation(
         ));
     }
 
-    let transaction = connection.transaction()?;
     ensure_book_account_tx(&transaction, book_id, DEPRECIATION_ACCOUNT_ID, None)?;
     ensure_book_account_tx(
         &transaction,
@@ -280,12 +295,15 @@ pub fn list_inventory_counts(
                     SELECT SUM(CASE WHEN jl.side = 'debit' THEN jl.amount_minor ELSE -jl.amount_minor END)
                     FROM journal_lines jl
                     INNER JOIN journal_entries je ON je.id = jl.entry_id
-                    WHERE je.book_id = ic.book_id AND je.status = 'posted'
+                    WHERE je.book_id = ic.book_id AND je.status IN ('posted', 'reversed')
                       AND jl.account_id = 'account-purchases'
                       AND je.transaction_date >= printf('%04d-01-01', ic.fiscal_year)
                       AND je.transaction_date <= printf('%04d-12-31', ic.fiscal_year)
                 ), 0) AS cost_of_goods_sold
-         FROM inventory_counts ic WHERE ic.book_id = ?1 ORDER BY ic.fiscal_year DESC",
+         FROM inventory_counts ic
+         INNER JOIN journal_entries count_entry ON count_entry.id = ic.journal_entry_id
+             AND count_entry.book_id = ic.book_id AND count_entry.status = 'posted'
+         WHERE ic.book_id = ?1 ORDER BY ic.fiscal_year DESC, ic.created_at DESC, ic.id DESC",
     )?;
     let rows = statement.query_map([book_id], |row| {
         Ok(InventoryCount {
@@ -326,6 +344,19 @@ pub fn post_inventory_adjustment(
         ));
     }
     let transaction = connection.transaction()?;
+    let already_posted: i64 = transaction.query_row(
+        "SELECT COUNT(*)
+         FROM inventory_counts ic
+         INNER JOIN journal_entries je ON je.id = ic.journal_entry_id
+         WHERE ic.book_id = ?1 AND ic.fiscal_year = ?2 AND je.status = 'posted'",
+        params![book_id, request.fiscal_year],
+        |row| row.get(0),
+    )?;
+    if already_posted != 0 {
+        return Err(AppError::Validation(
+            "An inventory count is already posted for this fiscal year".into(),
+        ));
+    }
     ensure_book_account_tx(&transaction, book_id, INVENTORY_ACCOUNT_ID, None)?;
     ensure_book_account_tx(&transaction, book_id, PURCHASES_ACCOUNT_ID, None)?;
     let mut lines = Vec::new();
@@ -396,10 +427,12 @@ fn find_fixed_asset(
             "SELECT fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
                     fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                     fa.depreciation_method, fa.status,
-                    COALESCE(SUM(fad.amount_minor), 0) AS accumulated
+                    COALESCE(SUM(CASE WHEN depreciation_entry.status = 'posted'
+                                      THEN fad.amount_minor ELSE 0 END), 0) AS accumulated
              FROM fixed_assets fa
              INNER JOIN accounts a ON a.id = fa.asset_account_id
              LEFT JOIN fixed_asset_depreciations fad ON fad.asset_id = fa.id
+             LEFT JOIN journal_entries depreciation_entry ON depreciation_entry.id = fad.journal_entry_id
              WHERE fa.book_id = ?1 AND fa.id = ?2
              GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
                       fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
