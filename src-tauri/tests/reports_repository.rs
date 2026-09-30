@@ -578,13 +578,33 @@ fn financial_reports_include_reversed_posted_entries_but_exclude_drafts_by_defau
             |row| row.get(0),
         )
         .expect("確定仕訳ID");
-    journal_repository::reverse_entry(
-        &mut connection,
+    let correction =
+        journal_repository::reverse_entry(&mut connection, BUSINESS_BOOK_ID, &original_id, "ja")
+            .expect("確定仕訳を取り消す");
+
+    let reversed_journal = reports_repository::list_journal_book(
+        &connection,
         BUSINESS_BOOK_ID,
-        &original_id,
-        "ja",
+        &ReportPageRequest {
+            status: Some("reversed".to_owned()),
+            ..page_request(100, 0)
+        },
     )
-    .expect("確定仕訳を取り消す");
+    .expect("実際に取消済みの仕訳を抽出");
+    assert_eq!(reversed_journal.total, 1);
+    assert_eq!(reversed_journal.items[0].id, original_id);
+    assert_eq!(reversed_journal.items[0].status, "reversed");
+    let posted_journal = reports_repository::list_journal_book(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &ReportPageRequest {
+            status: Some("posted".to_owned()),
+            ..page_request(100, 0)
+        },
+    )
+    .expect("実際に確定済みの取消仕訳を抽出");
+    assert_eq!(posted_journal.total, 1);
+    assert_eq!(posted_journal.items[0].id, correction.reversal_entry_id);
 
     let ledger = reports_repository::list_general_ledger(
         &connection,
@@ -623,12 +643,9 @@ fn financial_reports_include_reversed_posted_entries_but_exclude_drafts_by_defau
     assert_eq!(posted_ledger.total, 2);
     assert_eq!(posted_ledger.closing_balance_minor, 0);
 
-    let trial_balance = reports_repository::get_trial_balance(
-        &connection,
-        BUSINESS_BOOK_ID,
-        &page_request(100, 0),
-    )
-    .expect("試算表を取得");
+    let trial_balance =
+        reports_repository::get_trial_balance(&connection, BUSINESS_BOOK_ID, &page_request(100, 0))
+            .expect("試算表を取得");
     assert_eq!(trial_balance.totals.period_debit_minor, 2_000);
     assert_eq!(trial_balance.totals.period_credit_minor, 2_000);
     let cash = trial_balance
@@ -694,12 +711,9 @@ fn trial_balance_keeps_inactive_accounts_with_posted_activity() {
         )
         .expect("帳簿内の勘定科目を無効化");
 
-    let trial_balance = reports_repository::get_trial_balance(
-        &connection,
-        BUSINESS_BOOK_ID,
-        &page_request(100, 0),
-    )
-    .expect("試算表を取得");
+    let trial_balance =
+        reports_repository::get_trial_balance(&connection, BUSINESS_BOOK_ID, &page_request(100, 0))
+            .expect("試算表を取得");
     let equipment = trial_balance
         .items
         .iter()
@@ -707,6 +721,22 @@ fn trial_balance_keeps_inactive_accounts_with_posted_activity() {
         .expect("無効化後も活動履歴のある備品科目を表示");
     assert_eq!(equipment.period_debit_minor, 750);
     assert_eq!(equipment.closing_debit_minor, 750);
+    let ledger = reports_repository::list_general_ledger(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &GeneralLedgerRequest {
+            account_id: "account-equipment".to_owned(),
+            start_date: None,
+            end_date: None,
+            status: None,
+            query: None,
+            limit: None,
+            offset: None,
+        },
+    )
+    .expect("元帳でも残高のある無効科目を参照");
+    assert_eq!(ledger.total_debit_minor, 750);
+    assert_eq!(ledger.closing_balance_minor, 750);
 }
 
 #[test]

@@ -543,8 +543,7 @@ fn find_ledger_account(
             "SELECT a.id, a.code, a.name, a.normal_side
              FROM accounts a
              INNER JOIN book_accounts ba ON ba.account_id = a.id
-             WHERE ba.book_id = ?1 AND a.id = ?2
-               AND a.is_active = 1 AND ba.is_active = 1",
+             WHERE ba.book_id = ?1 AND a.id = ?2",
             [book_id, account_id],
             |row| {
                 Ok(LedgerAccount {
