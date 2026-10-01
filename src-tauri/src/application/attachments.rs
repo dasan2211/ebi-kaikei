@@ -305,7 +305,14 @@ fn deletion_stage_path(path: &Path) -> PathBuf {
 
 fn staged_deletion_storage_name(path: &Path) -> Option<String> {
     let file_name = path.file_name()?.to_str()?;
-    let storage_name = file_name.strip_prefix('.')?.strip_suffix(".deleting")?;
+    let staged_name = file_name.strip_prefix('.')?;
+    let storage_name = if let Some(storage_name) = staged_name.strip_suffix(".deleting") {
+        storage_name
+    } else {
+        let (storage_name, operation_id) = staged_name.split_once(".bulk-delete-")?;
+        Uuid::parse_str(operation_id).ok()?;
+        storage_name
+    };
     if storage_name.is_empty()
         || Path::new(storage_name)
             .file_name()
@@ -640,6 +647,12 @@ mod tests {
         recover_deletions(&connection, &database_path).expect("recover old staged filename");
         assert!(original.is_file());
         assert!(!legacy_staged.exists());
+
+        let bulk_staged = directory.join(format!(".{storage_name}.bulk-delete-{}", Uuid::new_v4()));
+        fs::rename(&original, &bulk_staged).expect("simulate older bulk delete stage");
+        recover_deletions(&connection, &database_path).expect("recover old bulk staged filename");
+        assert!(original.is_file());
+        assert!(!bulk_staged.exists());
 
         fs::rename(&original, &staged).expect("stage again");
         connection
