@@ -552,6 +552,8 @@ settings:
     creating: 作成中…
     created: "スナップショットを作成しました: {fileName}"
     error: "バックアップ処理に失敗しました: {error}"
+    restore_error: "復元に失敗しました: {error}"
+    restore_busy: 復元中です。処理が終わるまでお待ちください。
     snapshot_list_label: 保存済み手動スナップショット
     empty: 手動スナップショットはまだありません。
     restore: この状態へ復元

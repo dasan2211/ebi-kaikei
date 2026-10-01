@@ -311,6 +311,53 @@ describe("App", () => {
     expect(mocks.getDatabaseInfo).toHaveBeenCalledTimes(1);
   });
 
+  it("locks navigation, book, year, and page actions while restore is pending and recovers after failure", async () => {
+    window.localStorage.setItem("ebi-kaikei.fiscal-year", "2026");
+    const backup = { fileName: "before-restore.sqlite", createdAt: "2026-08-13T00:00:00Z", sizeBytes: 1024 };
+    mocks.listBackups.mockResolvedValueOnce([backup]);
+    let rejectRestore!: (reason: Error) => void;
+    mocks.restoreBackup.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRestore = reject; }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "設定・バックアップを開く" }));
+    const restoreButton = await screen.findByRole("button", { name: "この状態へ復元" });
+    await user.click(restoreButton);
+    expect(mocks.restoreBackup).toHaveBeenCalledWith(backup.fileName);
+    expect(await screen.findByText("復元中です。処理が終わるまでお待ちください。")).toBeInTheDocument();
+
+    const interactionSurface = screen.getByTestId("app-restore-interaction-surface");
+    expect(interactionSurface).toHaveAttribute("inert");
+    expect(interactionSurface).toHaveAttribute("aria-busy", "true");
+    const bookSwitcher = screen.getByRole("combobox", { name: "帳簿を切り替える" });
+    await user.selectOptions(bookSwitcher, "book-miscellaneous-income");
+    await user.click(screen.getByRole("button", { name: "次年度へ" }));
+    const exit = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(exit);
+
+    expect(mocks.setActiveBook).not.toHaveBeenCalled();
+    expect(bookSwitcher).toHaveValue("book-business-income");
+    expect(screen.getByText("2026年度（令和8年度）")).toBeInTheDocument();
+    expect(window.localStorage.getItem("ebi-kaikei.fiscal-year")).toBe("2026");
+    expect(exit.defaultPrevented).toBe(true);
+    const navigation = screen.getByRole("navigation", { name: "主要メニュー" });
+    await user.click(within(navigation).getByRole("button", { name: "勘定科目" }));
+    expect(screen.getByRole("heading", { name: "設定・バックアップ" })).toBeInTheDocument();
+
+    rejectRestore(new Error("restore failed"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("復元に失敗しました: restore failed");
+    expect(screen.queryByText("復元中です。処理が終わるまでお待ちください。")).not.toBeInTheDocument();
+    confirm.mockRestore();
+
+    await user.click(within(navigation).getByRole("button", { name: "勘定科目" }));
+    expect(await screen.findByRole("heading", { name: "勘定科目" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "帳簿を切り替える" }), "book-miscellaneous-income");
+    await waitFor(() => expect(mocks.setActiveBook).toHaveBeenCalledWith("book-miscellaneous-income"));
+    await user.click(screen.getByRole("button", { name: "次年度へ" }));
+    expect(screen.getByText("2027年度（令和9年度）")).toBeInTheDocument();
+  });
+
   it("設定から現在の帳簿の仕訳だけを指定範囲で削除する", async () => {
     window.localStorage.setItem("ebi-kaikei.fiscal-year", "2026");
     mocks.deleteJournalEntries.mockResolvedValueOnce({

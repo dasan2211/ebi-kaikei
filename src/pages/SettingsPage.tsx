@@ -48,10 +48,11 @@ type Props = {
   onJournalEntriesDelete?: (scope: JournalDeletionScope) => Promise<JournalDeletionResult>;
   consumptionTaxStatus?: ConsumptionTaxStatus;
   onConsumptionTaxStatusChange?: (status: ConsumptionTaxStatus) => Promise<void>;
+  onRestoreBusyChange?: (isBusy: boolean) => void;
   onDatabaseRestored?: () => void;
 };
 
-export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slice(0, 4)), books = [], activeBookId = bookId, onBookCreate, onBookDelete, onJournalEntriesDelete, consumptionTaxStatus = "taxable", onConsumptionTaxStatusChange, onDatabaseRestored }: Props) {
+export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slice(0, 4)), books = [], activeBookId = bookId, onBookCreate, onBookDelete, onJournalEntriesDelete, consumptionTaxStatus = "taxable", onConsumptionTaxStatusChange, onRestoreBusyChange, onDatabaseRestored }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [database, setDatabase] = useState<DatabaseInfo | null>(null);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState<string | null>(null);
+  const [isRestoringDatabase, setIsRestoringDatabase] = useState(false);
   const [automaticBackup, setAutomaticBackup] = useState<AutomaticBackupSettings | null>(null);
   const [automaticBackupBusy, setAutomaticBackupBusy] = useState(false);
   const [importFileName, setImportFileName] = useState("");
@@ -154,6 +156,9 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
     setBackupBusy(fileName);
     setBackupError(null);
     setBackupMessage(null);
+    setIsRestoringDatabase(true);
+    onRestoreBusyChange?.(true);
+    let restoreSucceeded = false;
     try {
       const result = await restoreBackup(fileName);
       setBackupMessage(t("settings.backup.restored", {
@@ -161,12 +166,15 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
         safetyBackup: result.safetyBackupFileName
       }));
       if (result.warning) window.alert(result.warning);
-      onDatabaseRestored?.();
+      restoreSucceeded = true;
     } catch (reason) {
-      setBackupError(errorText(reason));
+      setBackupError(t("settings.backup.restore_error", { error: errorText(reason) }));
     } finally {
+      setIsRestoringDatabase(false);
+      onRestoreBusyChange?.(false);
       setBackupBusy(null);
     }
+    if (restoreSucceeded) onDatabaseRestored?.();
   }
 
   async function handleChooseBackupDestination() {
@@ -347,7 +355,7 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   }
 
   return (
-    <section className="page" aria-labelledby="settings-title">
+    <section className="page" aria-labelledby="settings-title" inert={isRestoringDatabase} aria-busy={isRestoringDatabase}>
       <div className="page-heading">
         <div><p className="kicker">{t("settings.kicker")}</p><h1 id="settings-title">{t("settings.title")}</h1><p>{t("settings.subtitle")}</p></div>
       </div>

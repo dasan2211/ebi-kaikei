@@ -104,6 +104,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .setup-status { text-align: center; }
 
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 224px 1fr; background: var(--paper); }
+.app-restore-status { position: fixed; inset: 12px 12px auto; z-index: 20; width: max-content; max-width: calc(100vw - 24px); margin: 0 auto; padding: 9px 16px; border: 1px solid var(--accent-border); border-radius: 5px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 224px; padding: 20px 18px; display: flex; flex-direction: column; color: #f5f0e5; background: var(--sidebar-surface); z-index: 5; }
 .sidebar::after { content: ""; position: absolute; inset: auto 0 80px; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.14), transparent); }
 .sidebar-context { display: grid; gap: 15px; margin-bottom: 20px; padding: 0 3px 20px; border-bottom: 1px solid rgba(255,255,255,.12); }

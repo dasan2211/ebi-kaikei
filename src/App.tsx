@@ -39,10 +39,17 @@ function AppContent() {
   const [bookError, setBookError] = useState<string | null>(null);
   const [isSwitchingBook, setIsSwitchingBook] = useState(false);
   const [fiscalYear, setFiscalYear] = useState(initialFiscalYear);
+  const [isRestoringDatabase, setIsRestoringDatabase] = useState(false);
+  const isRestoringDatabaseRef = useRef(false);
   const [draftEntryId,setDraftEntryId]=useState<string|undefined>();
   const editorState=useRef({dirty:false,saving:false});
   const updateEditorState=useCallback((state:{dirty:boolean;saving:boolean})=>{editorState.current=state;},[]);
+  const handleRestoreBusyChange=useCallback((isBusy:boolean)=>{
+    isRestoringDatabaseRef.current=isBusy;
+    setIsRestoringDatabase(isBusy);
+  },[]);
   const canLeave=useCallback(()=>{
+    if (isRestoringDatabaseRef.current) return false;
     if (editorState.current.saving) return false;
     if (editorState.current.dirty && !window.confirm(t("journal.unsaved_confirm"))) return false;
     editorState.current={dirty:false,saving:false};return true;
@@ -53,7 +60,7 @@ function AppContent() {
     setPage(next);
   },[page,canLeave]);
   useEffect(()=>{
-    const beforeUnload=(event:BeforeUnloadEvent)=>{if(editorState.current.dirty || editorState.current.saving){event.preventDefault();event.returnValue="";}};
+    const beforeUnload=(event:BeforeUnloadEvent)=>{if(isRestoringDatabaseRef.current || editorState.current.dirty || editorState.current.saving){event.preventDefault();event.returnValue="";}};
     window.addEventListener("beforeunload",beforeUnload);
     let active=true;let unlisten:(()=>void)|undefined;
     if(isTauri()) void getCurrentWindow().onCloseRequested((event)=>{if(!canLeave()) event.preventDefault();}).then((cleanup)=>{if(active) unlisten=cleanup;else cleanup();});
@@ -207,29 +214,34 @@ function AppContent() {
   const activeBook = bookState.books.find((book) => book.id === bookState.activeBookId) ?? bookState.books[0];
 
   return (
-    <AppShell
-      activeBook={activeBook}
-      activePage={page}
-      books={bookState.books}
-      bookError={bookError}
-      fiscalYear={fiscalYear}
-      isSwitchingBook={isSwitchingBook}
-      onBookChange={handleBookChange}
-      onFiscalYearChange={handleFiscalYearChange}
-      onNavigate={navigate}
-    >
-      <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
-      {page === "dashboard" ? <DashboardPage bookId={activeBook.id} fiscalYear={fiscalYear} onNavigate={setPage} onStartJournal={() => setPage("journal")} /> : null}
-      {page === "accounts" ? <AccountsPage bookId={activeBook.id} key={`accounts-${activeBook.id}`} /> : null}
-      {page === "journal" ? <JournalEntryPage bookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} draftEntryId={draftEntryId} onEditorStateChange={updateEditorState} key={`journal-${activeBook.id}-${draftEntryId??"new"}`} /> : null}
-      {page === "journal-book" ? <JournalBookPage bookId={activeBook.id} fiscalYear={fiscalYear} onResumeDraft={(id)=>{setDraftEntryId(id);setPage("journal");}} key={`journal-book-${activeBook.id}-${fiscalYear}`} /> : null}
-      {page === "ledger" ? <GeneralLedgerPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`ledger-${activeBook.id}-${fiscalYear}`} /> : null}
-      {page === "trial-balance" ? <TrialBalancePage bookId={activeBook.id} fiscalYear={fiscalYear} key={`trial-balance-${activeBook.id}-${fiscalYear}`} /> : null}
-      {page === "closing" ? <ClosingOperationsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`closing-${activeBook.id}-${fiscalYear}`} /> : null}
-      {page === "attachments" ? <AttachmentsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`attachments-${activeBook.id}-${fiscalYear}`} /> : null}
-      {page === "settings" ? <SettingsPage bookId={activeBook.id} fiscalYear={fiscalYear} books={bookState.books} activeBookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} onBookCreate={handleBookCreate} onBookDelete={handleBookDelete} onJournalEntriesDelete={(scope) => handleJournalEntriesDelete(activeBook.id, scope)} onConsumptionTaxStatusChange={(status) => handleConsumptionTaxStatusChange(activeBook.id, status)} onDatabaseRestored={() => window.location.reload()} /> : null}
-      </Suspense>
-    </AppShell>
+    <>
+      {isRestoringDatabase ? <p className="app-restore-status" role="status">{t("settings.backup.restore_busy")}</p> : null}
+      <div data-testid="app-restore-interaction-surface" inert={isRestoringDatabase} aria-busy={isRestoringDatabase}>
+        <AppShell
+          activeBook={activeBook}
+          activePage={page}
+          books={bookState.books}
+          bookError={bookError}
+          fiscalYear={fiscalYear}
+          isSwitchingBook={isSwitchingBook}
+          onBookChange={handleBookChange}
+          onFiscalYearChange={handleFiscalYearChange}
+          onNavigate={navigate}
+        >
+          <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+            {page === "dashboard" ? <DashboardPage bookId={activeBook.id} fiscalYear={fiscalYear} onNavigate={setPage} onStartJournal={() => setPage("journal")} /> : null}
+            {page === "accounts" ? <AccountsPage bookId={activeBook.id} key={`accounts-${activeBook.id}`} /> : null}
+            {page === "journal" ? <JournalEntryPage bookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} draftEntryId={draftEntryId} onEditorStateChange={updateEditorState} key={`journal-${activeBook.id}-${draftEntryId??"new"}`} /> : null}
+            {page === "journal-book" ? <JournalBookPage bookId={activeBook.id} fiscalYear={fiscalYear} onResumeDraft={(id)=>{setDraftEntryId(id);setPage("journal");}} key={`journal-book-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "ledger" ? <GeneralLedgerPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`ledger-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "trial-balance" ? <TrialBalancePage bookId={activeBook.id} fiscalYear={fiscalYear} key={`trial-balance-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "closing" ? <ClosingOperationsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`closing-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "attachments" ? <AttachmentsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`attachments-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "settings" ? <SettingsPage bookId={activeBook.id} fiscalYear={fiscalYear} books={bookState.books} activeBookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} onBookCreate={handleBookCreate} onBookDelete={handleBookDelete} onJournalEntriesDelete={(scope) => handleJournalEntriesDelete(activeBook.id, scope)} onConsumptionTaxStatusChange={(status) => handleConsumptionTaxStatusChange(activeBook.id, status)} onRestoreBusyChange={handleRestoreBusyChange} onDatabaseRestored={() => window.location.reload()} /> : null}
+          </Suspense>
+        </AppShell>
+      </div>
+    </>
   );
 }
 

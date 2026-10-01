@@ -278,6 +278,67 @@ describe("SettingsPage", () => {
     expect(mocks.restoreBackup).toHaveBeenCalledWith(backup.fileName);
   });
 
+  it("does not enter restore-busy state when confirmation is cancelled", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    const onRestoreBusyChange = vi.fn();
+    const backup = { fileName: "cancelled.sqlite", createdAt: "2026-08-13T00:00:00Z", sizeBytes: 1024 };
+    mocks.listBackups.mockResolvedValueOnce([backup]);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" onRestoreBusyChange={onRestoreBusyChange} />);
+
+    await user.click(await screen.findByRole("button", { name: "settings.backup.restore" }));
+
+    expect(mocks.restoreBackup).not.toHaveBeenCalled();
+    expect(onRestoreBusyChange).not.toHaveBeenCalled();
+  });
+
+  it("marks settings inert while restoring and releases the gate after a failed restore", async () => {
+    const onRestoreBusyChange = vi.fn();
+    const backup = { fileName: "failed.sqlite", createdAt: "2026-08-13T00:00:00Z", sizeBytes: 1024 };
+    let rejectRestore!: (reason: Error) => void;
+    mocks.listBackups.mockResolvedValueOnce([backup]);
+    mocks.restoreBackup.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRestore = reject; }));
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" onRestoreBusyChange={onRestoreBusyChange} />);
+    const settingsSection = screen.getByRole("heading", { name: "settings.title" }).closest("section");
+    expect(settingsSection).not.toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: "settings.backup.restore" }));
+    expect(onRestoreBusyChange).toHaveBeenLastCalledWith(true);
+    expect(settingsSection).toHaveAttribute("inert");
+
+    rejectRestore(new Error("restore rejected"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("settings.backup.error");
+    expect(onRestoreBusyChange).toHaveBeenLastCalledWith(false);
+    expect(settingsSection).not.toHaveAttribute("inert");
+  });
+
+  it("releases restore-busy state before handing a successful restore to reload", async () => {
+    const onRestoreBusyChange = vi.fn();
+    const onDatabaseRestored = vi.fn(() => {
+      expect(onRestoreBusyChange).toHaveBeenLastCalledWith(false);
+    });
+    const backup = { fileName: "successful.sqlite", createdAt: "2026-08-13T00:00:00Z", sizeBytes: 1024 };
+    mocks.listBackups.mockResolvedValueOnce([backup]);
+    mocks.restoreBackup.mockResolvedValueOnce({
+      restoredFileName: backup.fileName,
+      safetyBackupFileName: "before-restore.sqlite"
+    });
+    const user = userEvent.setup();
+    render(
+      <SettingsPage
+        bookId="book-business-income"
+        onRestoreBusyChange={onRestoreBusyChange}
+        onDatabaseRestored={onDatabaseRestored}
+      />
+    );
+
+    await user.click(await screen.findByRole("button", { name: "settings.backup.restore" }));
+
+    await waitFor(() => expect(onDatabaseRestored).toHaveBeenCalledTimes(1));
+    expect(onRestoreBusyChange.mock.calls).toEqual([[true], [false]]);
+  });
+
   it("enables automatic backups and saves a selected destination", async () => {
     mocks.selectBackupDirectory.mockResolvedValue("D:\\Accounting Backups");
     mocks.saveAutomaticBackupSettings.mockResolvedValue({

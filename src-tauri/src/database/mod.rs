@@ -4,14 +4,17 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+mod connection_gate;
 mod legacy;
+
+pub use connection_gate::{ConnectionGateError, RestoreGuard, SharedConnection};
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
 pub const LATEST_SCHEMA_VERSION: i64 = 17;
 
 #[derive(Clone)]
 pub struct Database {
-    pub connection: Arc<Mutex<Connection>>,
+    pub connection: SharedConnection,
     pub path: PathBuf,
     pub csv_selection: Arc<Mutex<Option<crate::application::native_files::SelectedCsv>>>,
 }
@@ -19,7 +22,7 @@ pub struct Database {
 impl Database {
     pub fn new(connection: Connection, path: PathBuf) -> Self {
         Self {
-            connection: Arc::new(Mutex::new(connection)),
+            connection: SharedConnection::new(connection),
             path,
             csv_selection: Arc::new(Mutex::new(None)),
         }

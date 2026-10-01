@@ -116,10 +116,16 @@ pub async fn select_journal_csv(
 ) -> Result<Option<crate::application::native_files::CsvSelection>, String> {
     let database = database.inner().clone();
     run_blocking(move || {
-        *database
-            .csv_selection
-            .lock()
-            .map_err(|_| "Unable to select CSV".to_owned())? = None;
+        {
+            let _connection = database
+                .connection
+                .lock()
+                .map_err(|error| error.to_string())?;
+            *database
+                .csv_selection
+                .lock()
+                .map_err(|_| "Unable to select CSV".to_owned())? = None;
+        }
         let Some(path) = rfd::FileDialog::new()
             .add_filter("CSV", &["csv"])
             .pick_file()
@@ -133,11 +139,11 @@ pub async fn select_journal_csv(
         let (selection, preview) =
             crate::application::native_files::prepare_csv(&connection, &book_id, &path)
                 .map_err(|e| e.to_string())?;
-        drop(connection);
         *database
             .csv_selection
             .lock()
             .map_err(|_| "Unable to select CSV".to_owned())? = Some(selection);
+        drop(connection);
         Ok(Some(preview))
     })
     .await
@@ -905,11 +911,18 @@ pub async fn restore_backup(
     file_name: String,
 ) -> Result<RestoreResult, String> {
     let database = database.inner().clone();
+    let restore_guard = database
+        .connection
+        .begin_restore()
+        .map_err(|error| error.to_string())?;
     run_blocking(move || {
-        let mut connection = database
-            .connection
+        let mut connection = restore_guard
+            .lock_connection()
+            .map_err(|error| error.to_string())?;
+        *database
+            .csv_selection
             .lock()
-            .map_err(|_| "Unable to access internal state".to_owned())?;
+            .map_err(|_| "Unable to clear selected CSV before restore".to_owned())? = None;
         let settings = automatic_backup::settings(&connection, &database.path)
             .map_err(|error| error.to_string())?;
         let root = std::path::Path::new(&settings.destination_directory);

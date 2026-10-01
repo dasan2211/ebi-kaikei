@@ -552,6 +552,8 @@ settings:
     creating: Creating…
     created: "Snapshot created: {fileName}"
     error: "Backup operation failed: {error}"
+    restore_error: "Restore failed: {error}"
+    restore_busy: "Restoring the database. Please wait until the operation finishes."
     snapshot_list_label: Saved manual snapshots
     empty: No manual snapshots have been created yet.
     restore: Restore this backup
