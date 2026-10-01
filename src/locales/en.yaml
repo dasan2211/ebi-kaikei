@@ -637,6 +637,7 @@ closing:
     note: Uses the periodic method to transfer beginning inventory to Purchases and ending inventory to Inventory in one posted journal entry.
 
 attachments:
+  file_selection_note: Choose and add a file using the Add button. Maximum 20 MB.
   kicker: SOURCE DOCUMENTS
   title: Documents & attachments
   subtitle: Link receipt or invoice files, or an external storage URL, to journal entries.

@@ -2,23 +2,26 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc,Mutex},
 };
 mod legacy;
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
 pub const LATEST_SCHEMA_VERSION: i64 = 16;
 
+#[derive(Clone)]
 pub struct Database {
-    pub connection: Mutex<Connection>,
+    pub connection: Arc<Mutex<Connection>>,
     pub path: PathBuf,
+    pub csv_selection: Arc<Mutex<Option<crate::application::native_files::SelectedCsv>>>,
 }
 
 impl Database {
     pub fn new(connection: Connection, path: PathBuf) -> Self {
         Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
             path,
+            csv_selection: Arc::new(Mutex::new(None)),
         }
     }
 }

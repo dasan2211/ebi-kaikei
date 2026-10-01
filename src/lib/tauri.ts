@@ -114,6 +114,16 @@ export function saveDraftEntry(bookId: string, request: DraftJournalEntry): Prom
 export function getDraftEntry(bookId: string, entryId: string): Promise<DraftJournalEntry> {
   return invoke("get_draft_entry", {bookId,entryId});
 }
+
+export function selectJournalCsv(bookId:string):Promise<{token:string;fileName:string;preview:CsvImportPreview}|null> {
+  return invoke("select_journal_csv",{bookId});
+}
+export function importSelectedJournalCsv(bookId:string,token:string):Promise<CsvImportResult> {
+  return invoke("import_selected_journal_csv",{bookId,token});
+}
+export function selectAttachmentFile(bookId:string,entryId:string):Promise<Attachment|null> {
+  return invoke("select_attachment_file",{bookId,entryId});
+}
 export function updateDraftEntry(bookId: string, entryId: string, request: DraftJournalEntry): Promise<string> {
   return invoke("update_draft_entry", {bookId,entryId,request});
 }

@@ -5,5 +5,6 @@ pub mod csv_export;
 pub mod csv_import;
 pub mod initial_setup;
 pub mod journal_cleanup;
+pub mod native_files;
 pub mod performance_data;
 pub mod storage;

@@ -637,6 +637,7 @@ closing:
     note: 三分法により、期首商品棚卸高を仕入へ振り替え、期末商品棚卸高を棚卸資産へ振り替える確定仕訳を作成します。
 
 attachments:
+  file_selection_note: 追加ボタンからファイルを選択します（最大20 MB）。
   kicker: SOURCE DOCUMENTS
   title: 証憑・添付ファイル
   subtitle: 領収書や請求書のファイル、または外部保管先URLを仕訳に紐付けます。

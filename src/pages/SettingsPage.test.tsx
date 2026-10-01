@@ -7,10 +7,10 @@ const mocks = vi.hoisted(() => ({
   createBackup: vi.fn(),
   getAutomaticBackupSettings: vi.fn(),
   getDatabaseInfo: vi.fn(),
-  importJournalCsv: vi.fn(),
+  importSelectedJournalCsv: vi.fn(),
   listAutomaticBackups: vi.fn(),
   listBackups: vi.fn(),
-  previewJournalCsv: vi.fn(),
+  selectJournalCsv: vi.fn(),
   restoreBackup: vi.fn(),
   saveAutomaticBackupSettings: vi.fn(),
   selectBackupDirectory: vi.fn(),
@@ -26,10 +26,10 @@ vi.mock("../lib/tauri", () => ({
   createBackup: mocks.createBackup,
   getAutomaticBackupSettings: mocks.getAutomaticBackupSettings,
   getDatabaseInfo: mocks.getDatabaseInfo,
-  importJournalCsv: mocks.importJournalCsv,
+  importSelectedJournalCsv: mocks.importSelectedJournalCsv,
   listAutomaticBackups: mocks.listAutomaticBackups,
   listBackups: mocks.listBackups,
-  previewJournalCsv: mocks.previewJournalCsv,
+  selectJournalCsv: mocks.selectJournalCsv,
   restoreBackup: mocks.restoreBackup,
   saveAutomaticBackupSettings: mocks.saveAutomaticBackupSettings,
   selectBackupDirectory: mocks.selectBackupDirectory,
@@ -57,10 +57,10 @@ beforeEach(() => {
     sizeBytes: 2048
   });
   mocks.revealDatabaseFile.mockReset().mockResolvedValue(undefined);
-  mocks.importJournalCsv.mockReset();
+  mocks.importSelectedJournalCsv.mockReset();
   mocks.listAutomaticBackups.mockReset().mockResolvedValue([]);
   mocks.listBackups.mockReset().mockResolvedValue([]);
-  mocks.previewJournalCsv.mockReset();
+  mocks.selectJournalCsv.mockReset();
   mocks.restoreBackup.mockReset();
   mocks.saveAutomaticBackupSettings.mockReset();
   mocks.selectBackupDirectory.mockReset();
@@ -289,15 +289,14 @@ describe("SettingsPage", () => {
   });
 
   it("previews and imports a selected journal CSV", async () => {
-    mocks.previewJournalCsv.mockResolvedValue({ entryCount: 1, lineCount: 2, totalDebitMinor: 100, totalCreditMinor: 100 });
-    mocks.importJournalCsv.mockResolvedValue({ importedEntryCount: 1, importedLineCount: 2 });
+    mocks.selectJournalCsv.mockResolvedValue({token:"csv-token",fileName:"journal.csv",preview:{ entryCount: 1, lineCount: 2, totalDebitMinor: 100, totalCreditMinor: 100 }});
+    mocks.importSelectedJournalCsv.mockResolvedValue({ importedEntryCount: 1, importedLineCount: 2 });
     const user = userEvent.setup();
     render(<SettingsPage bookId="book-business-income" />);
-    const file = new File(["header\nrow"], "journal.csv", { type: "text/csv" });
 
-    await user.upload(await screen.findByLabelText("settings.import.file"), file);
-    expect(mocks.previewJournalCsv).toHaveBeenCalledWith("book-business-income", "header\nrow");
+    await user.click(await screen.findByRole("button",{name:"settings.import.file"}));
+    expect(mocks.selectJournalCsv).toHaveBeenCalledWith("book-business-income");
     await user.click(await screen.findByRole("button", { name: "settings.import.import" }));
-    expect(mocks.importJournalCsv).toHaveBeenCalledWith("book-business-income", "header\nrow");
+    expect(mocks.importSelectedJournalCsv).toHaveBeenCalledWith("book-business-income", "csv-token");
   });
 });

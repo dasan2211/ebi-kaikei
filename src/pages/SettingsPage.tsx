@@ -8,10 +8,10 @@ import {
   createBackup,
   getAutomaticBackupSettings,
   getDatabaseInfo,
-  importJournalCsv,
+  importSelectedJournalCsv,
   listAutomaticBackups,
   listBackups,
-  previewJournalCsv,
+  selectJournalCsv,
   restoreBackup,
   revealDatabaseFile,
   saveAutomaticBackupSettings,
@@ -20,7 +20,6 @@ import {
 import type { AutomaticBackupSettings, BackupFile, CsvImportPreview, DatabaseInfo, FontFamily, JournalDeletionResult, JournalDeletionScope, ThemePreference } from "../types/settings";
 import type { Book, ConsumptionTaxStatus } from "../types/book";
 
-const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 
 function formatFileSize(bytes: number, locale: string): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -65,7 +64,7 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [automaticBackup, setAutomaticBackup] = useState<AutomaticBackupSettings | null>(null);
   const [automaticBackupBusy, setAutomaticBackupBusy] = useState(false);
   const [importFileName, setImportFileName] = useState("");
-  const [importContent, setImportContent] = useState("");
+  const [importToken, setImportToken] = useState("");
   const [importPreview, setImportPreview] = useState<CsvImportPreview | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
@@ -194,42 +193,27 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
     }
   }
 
-  async function handleCsvFile(file: File | undefined) {
-    setImportFileName(file?.name ?? "");
-    setImportContent("");
-    setImportPreview(null);
-    setImportError(null);
-    setImportMessage(null);
-    if (!file) return;
-    if (file.size > MAX_IMPORT_BYTES) {
-      setImportError(t("settings.import.too_large"));
-      return;
-    }
+  async function handleCsvFile() {
+    setImportFileName("");setImportToken("");setImportPreview(null);setImportError(null);setImportMessage(null);
     setImportBusy(true);
     try {
-      const content = await file.text();
-      const preview = await previewJournalCsv(bookId, content);
-      setImportContent(content);
-      setImportPreview(preview);
-    } catch (reason) {
-      setImportError(errorText(reason));
-    } finally {
-      setImportBusy(false);
-    }
+      const selection=await selectJournalCsv(bookId);
+      if(selection) {setImportFileName(selection.fileName);setImportToken(selection.token);setImportPreview(selection.preview);}
+    } catch(reason) {setImportError(errorText(reason));}
+    finally {setImportBusy(false);}
   }
-
   async function handleImport() {
-    if (!importContent || !importPreview) return;
+    if (!importToken || !importPreview) return;
     setImportBusy(true);
     setImportError(null);
     setImportMessage(null);
     try {
-      const result = await importJournalCsv(bookId, importContent);
+      const result = await importSelectedJournalCsv(bookId, importToken);
       setImportMessage(t("settings.import.imported", {
         entries: result.importedEntryCount,
         lines: result.importedLineCount
       }));
-      setImportContent("");
+      setImportToken("");
       setImportPreview(null);
       setImportFileName("");
     } catch (reason) {
@@ -615,7 +599,7 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
             <div><p>{t("settings.import.kicker")}</p><h2>{t("settings.import.title")}</h2><small>{t("settings.import.description")}</small></div>
           </header>
           <div className="csv-import-body">
-            <label className="csv-file-picker"><span>{t("settings.import.file")}</span><input type="file" accept=".csv,text/csv" disabled={importBusy} onChange={(event) => handleCsvFile(event.currentTarget.files?.[0])} /></label>
+            <button className="secondary-button csv-file-picker" type="button" disabled={importBusy} onClick={() => void handleCsvFile()}>{t("settings.import.file")}</button>
             {importFileName ? <p className="selected-file">{importFileName}</p> : null}
             {importBusy && !importPreview ? <p className="settings-loading" role="status">{t("settings.import.previewing")}</p> : null}
             {importError ? <p className="error-banner" role="alert">{t("settings.import.error", { error: importError })}</p> : null}

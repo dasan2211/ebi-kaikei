@@ -57,6 +57,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("./lib/tauri", () => ({
+  selectAttachmentFile: vi.fn(),
+  selectJournalCsv: vi.fn(),
+  importSelectedJournalCsv: vi.fn(),
   getDraftEntry: vi.fn(),
   updateDraftEntry: vi.fn(),
   deleteDraftEntry: vi.fn(),

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AttachmentsPage } from "./AttachmentsPage";
 
 const mocks = vi.hoisted(() => ({
-  addAttachment: vi.fn(),
+  selectAttachmentFile: vi.fn(),
   addEvidenceLink: vi.fn(),
   deleteAttachment: vi.fn(),
   listAttachments: vi.fn(),
@@ -21,7 +21,7 @@ vi.mock("../lib/tauri", () => mocks);
 
 beforeEach(() => {
   vi.stubGlobal("confirm", vi.fn(() => true));
-  mocks.addAttachment.mockReset().mockResolvedValue({});
+  mocks.selectAttachmentFile.mockReset().mockResolvedValue({});
   mocks.addEvidenceLink.mockReset().mockResolvedValue({});
   mocks.deleteAttachment.mockReset().mockResolvedValue(undefined);
   mocks.listAttachments.mockReset().mockResolvedValue([]);
@@ -57,30 +57,14 @@ describe("AttachmentsPage", () => {
     ));
   });
 
-  it("uploads a local evidence file and refreshes the evidence list", async () => {
-    const user = userEvent.setup();
-    const file = new File([new Uint8Array([1, 2, 3])], "receipt.pdf", { type: "application/pdf" });
-    Object.defineProperty(file, "arrayBuffer", {
-      value: vi.fn().mockResolvedValue(Uint8Array.from([1, 2, 3]).buffer)
-    });
-    render(<AttachmentsPage bookId="book-business-income" fiscalYear={2026} />);
-
-    await screen.findByRole("option", { name: /Cloud service/ });
-    await user.selectOptions(screen.getByRole("combobox"), "entry-1");
-    const fileInput = await screen.findByLabelText("attachments.file");
-    fireEvent.change(fileInput, { target: { files: [file] } });
-    fireEvent.submit(fileInput.closest("form") as HTMLFormElement);
-
-    await waitFor(() => expect(mocks.addAttachment).toHaveBeenCalledWith(
-      "book-business-income",
-      "entry-1",
-      "receipt.pdf",
-      [1, 2, 3]
-    ));
+  it("selects a native evidence file without passing its contents to the WebView", async () => {
+    const user=userEvent.setup();render(<AttachmentsPage bookId="book-business-income" fiscalYear={2026} />);
+    await screen.findByRole("option",{name:/Cloud service/});
+    await user.click(screen.getByRole("button",{name:"attachments.upload"}));
+    await waitFor(()=>expect(mocks.selectAttachmentFile).toHaveBeenCalledWith("book-business-income","entry-1"));
     expect(await screen.findByText("attachments.uploaded")).toBeInTheDocument();
     expect(mocks.listAttachments).toHaveBeenCalledTimes(2);
   });
-
   it("shows file sizes and opens or deletes file and URL evidence", async () => {
     mocks.listAttachments.mockResolvedValue([
       { id: "file-b", entryId: "entry-1", transactionDate: "2026-08-01", entryDescription: "Small", sourceType: "file", originalName: "small.pdf", mediaType: "application/pdf", sizeBytes: 100, externalUrl: null, createdAt: "2026-08-01T00:00:00Z" },
@@ -121,12 +105,9 @@ describe("AttachmentsPage", () => {
 
     await screen.findByRole("option", { name: /Cloud service/ });
     await user.selectOptions(screen.getByRole("combobox"), "entry-1");
-    const tooLarge = new File([new Uint8Array([1])], "large.pdf", { type: "application/pdf" });
-    Object.defineProperty(tooLarge, "size", { value: 20 * 1024 * 1024 + 1 });
-    const fileInput = await screen.findByLabelText("attachments.file");
-    fireEvent.change(fileInput, { target: { files: [tooLarge] } });
-    fireEvent.submit(fileInput.closest("form") as HTMLFormElement);
-    expect(await screen.findByText("attachments.too_large")).toBeInTheDocument();
+    mocks.selectAttachmentFile.mockRejectedValueOnce("File exceeds 20 MB");
+    await user.click(screen.getByRole("button",{name:"attachments.upload"}));
+    expect(await screen.findByText("File exceeds 20 MB")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "attachments.url_source" }));
     await user.type(screen.getByRole("textbox", { name: "attachments.url_title" }), "Unsafe");
