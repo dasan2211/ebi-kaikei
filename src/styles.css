@@ -1918,3 +1918,5 @@ td {
     transition-duration: 150ms !important;
   }
 }
+/* Group inputs without changing the editor's grid and spacing. */
+.entry-inputs { border: 0; margin: 0; padding: 0; min-width: 0; }

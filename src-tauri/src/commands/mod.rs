@@ -41,6 +41,22 @@ use crate::{
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
+pub fn get_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String)->Result<DraftJournalEntry,String> {
+    let db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
+    journal_repository::get_draft(&db,&book_id,&entry_id).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub fn update_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String,request:DraftJournalEntry)->Result<String,String> {
+    let mut db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
+    journal_repository::update_draft(&mut db,&book_id,&entry_id,&request).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub fn delete_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String)->Result<JournalDeletionResult,String> {
+    let mut db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
+    journal_cleanup::delete_draft(&mut db,&database.path,&book_id,&entry_id).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
 pub fn get_setup_status(database: State<'_, Database>) -> Result<SetupStatus, String> {
     let connection = database
         .connection
@@ -163,6 +179,18 @@ pub fn save_draft_entry(
         .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
     journal_repository::save_draft(&mut connection, &book_id, &request)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn list_accounts_for_management(database: State<'_, Database>, book_id: String) -> Result<Vec<Account>, String> {
+    let connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    account_repository::list_for_management(&connection, &book_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn save_account(database: State<'_, Database>, book_id: String, request: SaveAccountRequest) -> Result<String, String> {
+    let mut connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    account_repository::save(&mut connection, &book_id, &request).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -792,16 +820,4 @@ pub fn delete_attachment(
         .map_err(|_| "Unable to access internal state".to_owned())?;
     attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
         .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn list_accounts_for_management(database: State<'_, Database>, book_id: String) -> Result<Vec<Account>, String> {
-    let connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::list_for_management(&connection, &book_id).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn save_account(database: State<'_, Database>, book_id: String, request: SaveAccountRequest) -> Result<String, String> {
-    let mut connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::save(&mut connection, &book_id, &request).map_err(|error| error.to_string())
 }

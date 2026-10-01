@@ -99,8 +99,26 @@ export function listAccounts(bookId: string): Promise<Account[]> {
   return invoke<Account[]>("list_accounts", { bookId });
 }
 
+export function listAccountsForManagement(bookId: string): Promise<Account[]> {
+  return invoke<Account[]>("list_accounts_for_management", { bookId });
+}
+
+export function saveAccount(bookId: string, request: SaveAccountRequest): Promise<string> {
+  return invoke<string>("save_account", { bookId, request });
+}
+
 export function saveDraftEntry(bookId: string, request: DraftJournalEntry): Promise<string> {
   return invoke<string>("save_draft_entry", { bookId, request });
+}
+
+export function getDraftEntry(bookId: string, entryId: string): Promise<DraftJournalEntry> {
+  return invoke("get_draft_entry", {bookId,entryId});
+}
+export function updateDraftEntry(bookId: string, entryId: string, request: DraftJournalEntry): Promise<string> {
+  return invoke("update_draft_entry", {bookId,entryId,request});
+}
+export function deleteDraftEntry(bookId: string, entryId: string): Promise<JournalDeletionResult> {
+  return invoke("delete_draft_entry", {bookId,entryId});
 }
 
 export function saveSimpleExpenseDraft(bookId: string, request: SimpleExpenseRequest): Promise<string> {
@@ -276,12 +294,4 @@ export function openEvidenceLink(bookId: string, attachmentId: string): Promise<
 
 export function deleteAttachment(bookId: string, attachmentId: string): Promise<void> {
   return invoke<void>("delete_attachment", { bookId, attachmentId });
-}
-
-export function listAccountsForManagement(bookId: string): Promise<Account[]> {
-  return invoke<Account[]>("list_accounts_for_management", { bookId });
-}
-
-export function saveAccount(bookId: string, request: SaveAccountRequest): Promise<string> {
-  return invoke<string>("save_account", { bookId, request });
 }

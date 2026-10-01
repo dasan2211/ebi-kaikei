@@ -164,6 +164,7 @@ account_types:
   expense: 費用
 
 journal:
+  unsaved_confirm: 保存していない仕訳の変更を破棄しますか？
   editor_aria_label: 仕訳入力フォーム
   mode_label: 入力方法
   modes:
@@ -331,6 +332,11 @@ reports:
     next: 次へ
 
 journal_book:
+  draft_resume: 下書きを再開
+  draft_post: 下書きを確定
+  draft_delete_confirm: この下書きと証憑を削除しますか？この操作は取り消せません。
+  draft_deleted: 下書きを削除しました。
+  draft_cleanup_warning: 一部の証憑ファイルを削除できませんでした。再起動時に再処理します。
   kicker: JOURNAL BOOK
   title: 仕訳帳
   subtitle: 仕訳を取引日順に確認できます。複合仕訳も一つの取引として表示します。

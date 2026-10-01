@@ -4,8 +4,8 @@ import { ReportFilters, type ReportFilterValue } from "../components/ReportFilte
 import { ReportExportButton } from "../components/ReportExportButton";
 import { ReportPagination } from "../components/ReportPagination";
 import { useI18n } from "../i18n/context";
-import { formatYen } from "../lib/money";
-import { exportJournalBookCsv, listAccounts, listJournalBook, reviseJournalEntry, reverseJournalEntry } from "../lib/tauri";
+import { formatYen, parseYenInput } from "../lib/money";
+import { deleteDraftEntry, postJournalEntry, exportJournalBookCsv, listAccounts, listJournalBook, reviseJournalEntry, reverseJournalEntry } from "../lib/tauri";
 import type { Account } from "../types/account";
 import type { JournalSide } from "../types/journal";
 import type { JournalBookEntry, JournalBookLine, JournalBookPage as JournalBookPageData } from "../types/reports";
@@ -62,11 +62,10 @@ function toEditableEntry(entry: JournalBookEntry): EditableEntry {
 }
 
 function parseAmount(value: string): number {
-  const normalized = value.replaceAll(",", "").trim();
-  return /^\d+$/.test(normalized) ? Number(normalized) : 0;
+  try { return parseYenInput(value); } catch { return 0; }
 }
 
-export function JournalBookPage({ bookId, fiscalYear }: { bookId: string; fiscalYear: number }) {
+export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId: string; fiscalYear: number; onResumeDraft?: (id:string)=>void }) {
   const { locale, t } = useI18n();
   const [filters, setFilters] = useState(() => initialFilters(fiscalYear));
   const [offset, setOffset] = useState(0);
@@ -206,6 +205,18 @@ export function JournalBookPage({ bookId, fiscalYear }: { bookId: string; fiscal
     }
   }
 
+  async function actOnDraft(entry:JournalBookEntry,remove:boolean) {
+    if (actionPending || (remove && !window.confirm(t("journal_book.draft_delete_confirm")))) return;
+    setActionPending(true);setActionError(null);setActionMessage(null);
+    try {
+      if (remove) {
+        const result=await deleteDraftEntry(bookId,entry.id);
+        setActionMessage(t("journal_book.draft_deleted")+(result.failedAttachmentFileCount?t("journal_book.draft_cleanup_warning"):""));
+      } else {await postJournalEntry(bookId,entry.id);setActionMessage(t("journal.posted",{id:entry.id.slice(0,8)}));}
+      setLoading(true);setReloadVersion((value)=>value+1);
+    } catch(reason){setActionError(String(reason));}finally{setActionPending(false);}
+  }
+
   return (
     <section className="page" aria-labelledby="journal-book-title">
       <div className="page-heading">
@@ -249,7 +260,11 @@ export function JournalBookPage({ bookId, fiscalYear }: { bookId: string; fiscal
                             : <button type="button" onClick={() => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}>{t("journal_book.actions.edit")}</button>}
                           <button type="button" className="danger" onClick={() => { setActionError(null); setActionMessage(null); setDeleteTarget(entry); }}>{t("journal_book.actions.delete")}</button>
                         </div>
-                      ) : <span className="no-row-actions" aria-label={t("journal_book.actions.unavailable")}>—</span>}
+                      ) : entry.status === "draft" ? <div className="journal-row-actions">
+                        <button type="button" disabled={actionPending || !onResumeDraft} onClick={()=>onResumeDraft?.(entry.id)}>{t("journal_book.draft_resume")}</button>
+                        <button type="button" disabled={actionPending} onClick={()=>void actOnDraft(entry,false)}>{t("journal_book.draft_post")}</button>
+                        <button type="button" className="danger" disabled={actionPending} onClick={()=>void actOnDraft(entry,true)}>{t("common.delete")}</button>
+                      </div> : <span className="no-row-actions" aria-label={t("journal_book.actions.unavailable")}>—</span>}
                     </td>
                   </tr>
                 ))}

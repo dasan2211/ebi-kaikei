@@ -57,6 +57,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("./lib/tauri", () => ({
+  getDraftEntry: vi.fn(),
+  updateDraftEntry: vi.fn(),
+  deleteDraftEntry: vi.fn(),
   addAttachment: mocks.addAttachment,
   addEvidenceLink: mocks.addEvidenceLink,
   completeInitialSetup: mocks.completeInitialSetup,
@@ -340,6 +343,18 @@ describe("App", () => {
     expect(screen.getByText("差額 1,200円")).toBeInTheDocument();
     await user.type(amountInputs[1], "1200");
     expect(screen.getByText("貸借一致")).toBeInTheDocument();
+  });
+
+  it("未保存の仕訳がある場合は画面移動と終了を保護する", async () => {
+    const user=userEvent.setup();const confirm=vi.spyOn(window,"confirm").mockReturnValue(false);
+    render(<App />);const navigation=await screen.findByRole("navigation",{name:"主要メニュー"});
+    await user.click(within(navigation).getByRole("button",{name:"仕訳を入力"}));
+    await user.type(screen.getByPlaceholderText("取引の内容を入力"),"保存前");
+    const exit=new Event("beforeunload",{cancelable:true});window.dispatchEvent(exit);expect(exit.defaultPrevented).toBe(true);
+    await user.click(within(navigation).getByRole("button",{name:"勘定科目"}));
+    expect(screen.getByDisplayValue("保存前")).toBeInTheDocument();expect(confirm).toHaveBeenCalled();
+    confirm.mockReturnValue(true);await user.click(within(navigation).getByRole("button",{name:"勘定科目"}));
+    expect(await screen.findByRole("heading",{name:"勘定科目"})).toBeInTheDocument();confirm.mockRestore();
   });
 
   it("貸借一致した仕訳をRustコマンドへ渡して保存する", async () => {

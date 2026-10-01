@@ -164,6 +164,7 @@ account_types:
   expense: Expense
 
 journal:
+  unsaved_confirm: Discard your unsaved journal changes?
   editor_aria_label: Journal entry form
   mode_label: Entry method
   modes:
@@ -331,6 +332,11 @@ reports:
     next: Next
 
 journal_book:
+  draft_resume: Resume draft
+  draft_post: Post draft
+  draft_delete_confirm: Delete this draft and its evidence? This cannot be undone.
+  draft_deleted: Draft deleted.
+  draft_cleanup_warning: " Some evidence files could not be removed and will be cleaned up at restart."
   kicker: JOURNAL BOOK
   title: Journal book
   subtitle: Review entries by transaction date, with compound entries kept together.

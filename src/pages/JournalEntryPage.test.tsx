@@ -4,6 +4,8 @@ import { JournalEntryPage } from "./JournalEntryPage";
 
 const mocks = vi.hoisted(() => ({
   deleteJournalTemplate: vi.fn(),
+  getDraftEntry: vi.fn(),
+  updateDraftEntry: vi.fn(),
   listAccounts: vi.fn(),
   listJournalTemplates: vi.fn(),
   listTaxCodes: vi.fn(),
@@ -21,6 +23,8 @@ vi.mock("../i18n/context", () => ({
 
 vi.mock("../lib/tauri", () => ({
   deleteJournalTemplate: mocks.deleteJournalTemplate,
+  getDraftEntry: mocks.getDraftEntry,
+  updateDraftEntry: mocks.updateDraftEntry,
   listAccounts: mocks.listAccounts,
   listJournalTemplates: mocks.listJournalTemplates,
   listTaxCodes: mocks.listTaxCodes,
@@ -33,6 +37,8 @@ vi.mock("../lib/tauri", () => ({
 }));
 
 beforeEach(() => {
+  mocks.getDraftEntry.mockReset();
+  mocks.updateDraftEntry.mockReset().mockResolvedValue("existing-draft");
   mocks.deleteJournalTemplate.mockReset().mockResolvedValue(undefined);
   mocks.listAccounts.mockReset().mockResolvedValue([
     { id: "account-cash", code: "1000", name: "Cash", accountType: "asset", normalSide: "debit", isActive: true },
@@ -56,6 +62,18 @@ beforeEach(() => {
 });
 
 describe("JournalEntryPage", () => {
+  it("resumes and updates the same draft instead of creating a duplicate", async () => {
+    mocks.getDraftEntry.mockResolvedValue({ transactionDate: "2026-09-30", description: "Existing sale", lines: [
+      {accountId:"account-cash",side:"debit",amountMinor:100}, {accountId:"account-sales",side:"credit",amountMinor:100}
+    ] });
+    render(<JournalEntryPage bookId="book-business-income" draftEntryId="existing-draft" />);
+    await screen.findByDisplayValue("Existing sale");
+    fireEvent.change(screen.getByDisplayValue("Existing sale"), {target:{value:"Updated sale"}});
+    fireEvent.click(screen.getByRole("button",{name:/journal.save_and_post/}));
+    await waitFor(()=>expect(mocks.updateDraftEntry).toHaveBeenCalledWith("book-business-income","existing-draft",expect.objectContaining({description:"Updated sale"})));
+    await waitFor(()=>expect(mocks.postJournalEntry).toHaveBeenCalledWith("book-business-income","existing-draft"));
+    expect(mocks.saveDraftEntry).not.toHaveBeenCalled();
+  });
   it("expands a saved template from the transaction month", async () => {
     mocks.listJournalTemplates.mockResolvedValue([{
       id: "template-lessons",
@@ -277,10 +295,8 @@ describe("JournalEntryPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /journal.simple.settlement.payable_payment/ }));
     fireEvent.click(screen.getByRole("button", { name: /journal.save_draft/ }));
-    await waitFor(() => expect(mocks.saveSimpleSettlementDraft).toHaveBeenLastCalledWith("book-business-income", expect.objectContaining({
-      settlementType: "payable_payment",
-      cashAccountId: "account-bank",
-      settlementAccountId: "account-payable"
+    await waitFor(() => expect(mocks.updateDraftEntry).toHaveBeenLastCalledWith("book-business-income", "settlement-12345678", expect.objectContaining({
+      lines: [expect.objectContaining({side:"debit",accountId:"account-payable",amountMinor:33000}),expect.objectContaining({side:"credit",accountId:"account-bank",amountMinor:33000})]
     })));
   });
 
@@ -299,9 +315,8 @@ describe("JournalEntryPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /journal.simple.settlement.borrowing_receipt/ }));
     fireEvent.click(screen.getByRole("button", { name: /journal.save_draft/ }));
-    await waitFor(() => expect(mocks.saveSimpleSettlementDraft).toHaveBeenLastCalledWith("book-business-income", expect.objectContaining({
-      settlementType: "borrowing_receipt",
-      settlementAccountId: "account-loans-payable"
+    await waitFor(() => expect(mocks.updateDraftEntry).toHaveBeenLastCalledWith("book-business-income", "settlement-12345678", expect.objectContaining({
+      lines: [expect.objectContaining({side:"debit",accountId:"account-bank",amountMinor:50000}),expect.objectContaining({side:"credit",accountId:"account-loans-payable",amountMinor:50000})]
     })));
   });
 

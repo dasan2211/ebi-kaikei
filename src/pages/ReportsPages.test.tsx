@@ -6,6 +6,8 @@ import { JournalBookPage } from "./JournalBookPage";
 import { TrialBalancePage } from "./TrialBalancePage";
 
 const mocks = vi.hoisted(() => ({
+  postJournalEntry: vi.fn(),
+  deleteDraftEntry: vi.fn(),
   exportGeneralLedgerCsv: vi.fn(),
   exportJournalBookCsv: vi.fn(),
   exportTrialBalanceCsv: vi.fn(),
@@ -27,6 +29,8 @@ vi.mock("../i18n/context", () => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  postJournalEntry: mocks.postJournalEntry,
+  deleteDraftEntry: mocks.deleteDraftEntry,
   exportGeneralLedgerCsv: mocks.exportGeneralLedgerCsv,
   exportJournalBookCsv: mocks.exportJournalBookCsv,
   exportTrialBalanceCsv: mocks.exportTrialBalanceCsv,
@@ -106,6 +110,8 @@ const trialBalance = {
 } as const;
 
 beforeEach(() => {
+  mocks.postJournalEntry.mockReset().mockResolvedValue(undefined);
+  mocks.deleteDraftEntry.mockReset().mockResolvedValue({failedAttachmentFileCount:0});
   const exportedFile = { path: "C:\\Downloads\\report.csv", fileName: "report.csv", rowCount: 1 };
   mocks.exportGeneralLedgerCsv.mockReset().mockResolvedValue(exportedFile);
   mocks.exportJournalBookCsv.mockReset().mockResolvedValue(exportedFile);
@@ -121,6 +127,15 @@ beforeEach(() => {
 });
 
 describe("report pages", () => {
+  it("下書きを再開して確定できる", async () => {
+    const resume=vi.fn();const user=userEvent.setup();
+    mocks.listJournalBook.mockResolvedValue({...journalPage,items:[{...journalPage.items[0],status:"draft"}]});
+    render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} onResumeDraft={resume} />);
+    await user.click(await screen.findByRole("button",{name:"journal_book.draft_resume"}));
+    expect(resume).toHaveBeenCalledWith(journalPage.items[0].id);
+    await user.click(screen.getByRole("button",{name:"journal_book.draft_post"}));
+    expect(mocks.postJournalEntry).toHaveBeenCalledWith("book-business-income",journalPage.items[0].id);
+  });
   it("仕訳帳に複合仕訳の借方・貸方明細をまとめて表示する", async () => {
     render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);
 

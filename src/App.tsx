@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppShell, type PageId } from "./components/AppShell";
 import { LOCALE_STORAGE_KEY, useI18n } from "./i18n/context";
 import { I18nProvider } from "./i18n/I18nProvider";
@@ -37,6 +39,26 @@ function AppContent() {
   const [bookError, setBookError] = useState<string | null>(null);
   const [isSwitchingBook, setIsSwitchingBook] = useState(false);
   const [fiscalYear, setFiscalYear] = useState(initialFiscalYear);
+  const [draftEntryId,setDraftEntryId]=useState<string|undefined>();
+  const editorState=useRef({dirty:false,saving:false});
+  const updateEditorState=useCallback((state:{dirty:boolean;saving:boolean})=>{editorState.current=state;},[]);
+  const canLeave=useCallback(()=>{
+    if (editorState.current.saving) return false;
+    if (editorState.current.dirty && !window.confirm(t("journal.unsaved_confirm"))) return false;
+    editorState.current={dirty:false,saving:false};return true;
+  },[t]);
+  const navigate=useCallback((next:PageId)=>{
+    if (next!==page && !canLeave()) return;
+    if (next === "journal" && page !== "journal-book") setDraftEntryId(undefined);
+    setPage(next);
+  },[page,canLeave]);
+  useEffect(()=>{
+    const beforeUnload=(event:BeforeUnloadEvent)=>{if(editorState.current.dirty || editorState.current.saving){event.preventDefault();event.returnValue="";}};
+    window.addEventListener("beforeunload",beforeUnload);
+    let active=true;let unlisten:(()=>void)|undefined;
+    if(isTauri()) void getCurrentWindow().onCloseRequested((event)=>{if(!canLeave()) event.preventDefault();}).then((cleanup)=>{if(active) unlisten=cleanup;else cleanup();});
+    return ()=>{active=false;window.removeEventListener("beforeunload",beforeUnload);unlisten?.();};
+  },[canLeave]);
 
   useEffect(() => {
     let active = true;
@@ -89,6 +111,8 @@ function AppContent() {
   }, [setLocale]);
 
   const handleBookChange = useCallback(async (bookId: string) => {
+    if (!canLeave()) return;
+    setDraftEntryId(undefined);
     setIsSwitchingBook(true);
     setBookError(null);
     try {
@@ -98,7 +122,7 @@ function AppContent() {
     } finally {
       setIsSwitchingBook(false);
     }
-  }, []);
+  }, [canLeave]);
 
   const handleBookCreate = useCallback(async (name: string) => {
     setBookError(null);
@@ -125,10 +149,11 @@ function AppContent() {
   ), [fiscalYear]);
 
   const handleFiscalYearChange = useCallback((year: number) => {
+    if (!canLeave()) return;
     const nextYear = Math.min(9999, Math.max(1900, year));
     window.localStorage.setItem(FISCAL_YEAR_STORAGE_KEY, String(nextYear));
     setFiscalYear(nextYear);
-  }, []);
+  }, [canLeave]);
 
   const handleConsumptionTaxStatusChange = useCallback(async (bookId: string, status: ConsumptionTaxStatus) => {
     setBookError(null);
@@ -191,12 +216,12 @@ function AppContent() {
       isSwitchingBook={isSwitchingBook}
       onBookChange={handleBookChange}
       onFiscalYearChange={handleFiscalYearChange}
-      onNavigate={setPage}
+      onNavigate={navigate}
     >
       {page === "dashboard" ? <DashboardPage bookId={activeBook.id} fiscalYear={fiscalYear} onNavigate={setPage} onStartJournal={() => setPage("journal")} /> : null}
       {page === "accounts" ? <AccountsPage bookId={activeBook.id} key={`accounts-${activeBook.id}`} /> : null}
-      {page === "journal" ? <JournalEntryPage bookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} key={`journal-${activeBook.id}`} /> : null}
-      {page === "journal-book" ? <JournalBookPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`journal-book-${activeBook.id}-${fiscalYear}`} /> : null}
+      {page === "journal" ? <JournalEntryPage bookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} draftEntryId={draftEntryId} onEditorStateChange={updateEditorState} key={`journal-${activeBook.id}-${draftEntryId??"new"}`} /> : null}
+      {page === "journal-book" ? <JournalBookPage bookId={activeBook.id} fiscalYear={fiscalYear} onResumeDraft={(id)=>{setDraftEntryId(id);setPage("journal");}} key={`journal-book-${activeBook.id}-${fiscalYear}`} /> : null}
       {page === "ledger" ? <GeneralLedgerPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`ledger-${activeBook.id}-${fiscalYear}`} /> : null}
       {page === "trial-balance" ? <TrialBalancePage bookId={activeBook.id} fiscalYear={fiscalYear} key={`trial-balance-${activeBook.id}-${fiscalYear}`} /> : null}
       {page === "closing" ? <ClosingOperationsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`closing-${activeBook.id}-${fiscalYear}`} /> : null}

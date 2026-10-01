@@ -4,10 +4,10 @@ import type { TranslationParams } from "../i18n/i18n";
 import { isLocalDate, todayLocalDate } from "../lib/local-date";
 import { expandJournalTemplate } from "../lib/journal-template";
 import { formatYen, parseYenInput } from "../lib/money";
-import { deleteJournalTemplate, listAccounts, listJournalTemplates, listTaxCodes, postJournalEntry, saveDraftEntry, saveJournalTemplate, saveSimpleExpenseDraft, saveSimpleSaleDraft, saveSimpleSettlementDraft } from "../lib/tauri";
+import { deleteJournalTemplate, getDraftEntry, updateDraftEntry, listAccounts, listJournalTemplates, listTaxCodes, postJournalEntry, saveDraftEntry, saveJournalTemplate, saveSimpleExpenseDraft, saveSimpleSaleDraft, saveSimpleSettlementDraft } from "../lib/tauri";
 import type { Account } from "../types/account";
 import type { ConsumptionTaxStatus } from "../types/book";
-import type { JournalSide, JournalTemplate, SimpleSettlementType } from "../types/journal";
+import type { DraftJournalEntry, JournalSide, JournalTemplate, SimpleSettlementType } from "../types/journal";
 import type { TaxCode } from "../types/phase4";
 
 type EditableLine = { id: number; side: JournalSide; accountId: string; amount: string; memo: string; taxCodeId: string };
@@ -30,7 +30,7 @@ function amountOrZero(value: string): number {
   try { return parseYenInput(value); } catch { return 0; }
 }
 
-export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: { bookId: string; consumptionTaxStatus?: ConsumptionTaxStatus }) {
+export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable", draftEntryId, onEditorStateChange }: { bookId: string; consumptionTaxStatus?: ConsumptionTaxStatus; draftEntryId?: string; onEditorStateChange?: (state:{dirty:boolean;saving:boolean})=>void }) {
   const { locale, t } = useI18n();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
@@ -59,6 +59,22 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
   const [savedSubmission, setSavedSubmission] = useState<SavedSubmission | null>(null);
   const dateInputRef = useRef<HTMLInputElement>(null);
   const saveLockRef = useRef(false);
+  const loadedDraftRef = useRef<string | null>(null);
+  const [loadingDraft, setLoadingDraft] = useState(Boolean(draftEntryId));
+  const [draftLoadFailed,setDraftLoadFailed]=useState(false);
+
+  useEffect(() => {
+    if (!draftEntryId) return;
+    let active=true;
+    getDraftEntry(bookId,draftEntryId).then((draft)=>{
+      if (!active) return;
+      setMode("compound"); setTransactionDate(draft.transactionDate); setDescription(draft.description);
+      setLines(draft.lines.map((line,index)=>({id:index+1,side:line.side,accountId:line.accountId,amount:String(line.amountMinor),memo:line.memo??"",taxCodeId:line.taxCodeId??""})));
+      loadedDraftRef.current=draftEntryId;
+      setLoadingDraft(false);
+    }).catch((reason)=>{if(active) {setLoadingDraft(false);setDraftLoadFailed(true);setMessage({kind:"error",raw:String(reason)});}});
+    return ()=>{active=false;};
+  },[bookId,draftEntryId]);
 
   useEffect(() => {
     listAccounts(bookId)
@@ -105,27 +121,18 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
     { debit: 0, credit: 0 }
   ), [lines]);
   const difference = Math.abs(totals.debit - totals.credit);
-  const formFingerprint = JSON.stringify({
-    bookId,
-    transactionDate,
-    description,
-    mode,
-    simpleKind,
-    expenseAction,
-    expenseAccountId,
-    paymentAccountId,
-    revenueAccountId,
-    receiptAccountId,
-    settlementType,
-    settlementCashAccountId,
-    settlementAccountId,
-    simpleAmount,
-    simpleMemo,
-    simpleTaxCodeId,
-    lines
-  });
+  const formFingerprint = JSON.stringify({bookId,transactionDate,description,form:mode !== "simple" ? {lines} : {simpleKind,expenseAction,expenseAccountId,paymentAccountId,revenueAccountId,receiptAccountId,settlementType,settlementCashAccountId,settlementAccountId,simpleAmount,simpleMemo,simpleTaxCodeId}});
   const currentSubmission = savedSubmission?.fingerprint === formFingerprint ? savedSubmission : null;
-  const saving = saveOperation !== "idle";
+  const saving = saveOperation !== "idle" || loadingDraft;
+  const hasInput = Boolean(description.trim() || (mode === "simple" ? simpleAmount || simpleMemo : lines.some((line)=>line.amount || line.memo)));
+  const dirty = hasInput && !currentSubmission;
+  useEffect(()=>{
+    if (loadedDraftRef.current && !loadingDraft) {
+      setSavedSubmission({entryId:loadedDraftRef.current,fingerprint:formFingerprint,status:"draft"});
+      loadedDraftRef.current=null;
+    }
+  },[formFingerprint,loadingDraft]);
+  useEffect(()=>{onEditorStateChange?.({dirty,saving});},[dirty,saving,onEditorStateChange]);
   const visibleMessage = message?.kind === "success" && savedSubmission && !currentSubmission ? null : message;
 
   function updateLine(id: number, patch: Partial<EditableLine>) {
@@ -156,7 +163,6 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
       taxCodeId: line.taxCodeId ?? ""
     })));
     setMessage(null);
-    setSavedSubmission(null);
     setTemplateMessage({ kind: "success", key: "journal.template.applied", params: { name: template.name } });
   }
 
@@ -207,6 +213,7 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
   }
 
   function clearEntry() {
+    if (dirty && !window.confirm(t("journal.unsaved_confirm"))) return;
     setTransactionDate(todayLocalDate());
     setDescription("");
     setExpenseAccountId("");
@@ -217,11 +224,12 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
     setLines(initialLines);
     setMessage(null);
     setSavedSubmission(null);
+    setDraftLoadFailed(false);
     dateInputRef.current?.focus();
   }
 
   async function handleSave(finalize = false) {
-    if (saveLockRef.current || (currentSubmission?.status === "posted") || (!finalize && currentSubmission?.status === "draft")) return;
+    if (draftLoadFailed || saving || saveLockRef.current || savedSubmission?.status === "posted" || (!finalize && currentSubmission?.status === "draft")) return;
     setMessage(null);
     if (!isLocalDate(transactionDate)) { setMessage({ kind: "error", key: "journal.validation_date" }); return; }
     if (!description.trim()) { setMessage({ kind: "error", key: "journal.validation_description" }); return; }
@@ -242,6 +250,21 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
       let entryId: string;
       if (finalize && currentSubmission?.status === "draft") {
         entryId = currentSubmission.entryId;
+      } else if (savedSubmission?.status === "draft") {
+        let input: DraftJournalEntry;
+        if (mode !== "simple") {
+          input={transactionDate,description,lines:lines.map((line)=>({accountId:line.accountId,side:line.side,amountMinor:parseYenInput(line.amount),memo:line.memo||null,taxCodeId:showTaxCodeInputs?line.taxCodeId||null:null}))};
+        } else {
+          let debit:string,credit:string;
+          let debitTax:string|null=null,creditTax:string|null=null;
+          if (simpleKind === "expense" && expenseAction === "expense") {debit=expenseAccountId;credit=paymentAccountId;debitTax=showTaxCodeInputs?simpleTaxCodeId||null:null;}
+          else if (simpleKind === "sale") {debit=receiptAccountId;credit=revenueAccountId;creditTax=showTaxCodeInputs?simpleTaxCodeId||null:null;}
+          else if (simpleKind === "expense" || settlementType === "card_payment") {debit="account-other-payable";credit=settlementCashAccountId;}
+          else if (settlementType === "receivable_collection" || settlementType === "borrowing_receipt") {debit=settlementCashAccountId;credit=settlementAccountId;}
+          else {debit=settlementAccountId;credit=settlementCashAccountId;}
+          input={transactionDate,description,lines:[{accountId:debit,side:"debit",amountMinor:parseYenInput(simpleAmount),memo:simpleMemo||null,taxCodeId:debitTax},{accountId:credit,side:"credit",amountMinor:parseYenInput(simpleAmount),memo:simpleMemo||null,taxCodeId:creditTax}]};
+        }
+        entryId=await updateDraftEntry(bookId,savedSubmission.entryId,input);
       } else if (mode !== "simple") {
         entryId = await saveDraftEntry(bookId, {
             transactionDate,
@@ -402,6 +425,7 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
       </div>
 
       <div className="entry-card" role="form" aria-label={t("journal.editor_aria_label")} onKeyDown={handleEditorKeyDown}>
+        <fieldset className="entry-inputs" disabled={draftLoadFailed || saving || savedSubmission?.status === "posted"}>
         {mode === "simple" ? <div className="simple-kind-section">
           <div className="simple-kind-heading"><p className="kicker">{t("journal.simple.kind_kicker")}</p><h2>{t("journal.simple.kind_title")}</h2></div>
           <div className="simple-kind-grid" role="radiogroup" aria-label={t("journal.simple.kind_title")}>
@@ -493,6 +517,7 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
           ))}
         </div>}
 
+        </fieldset>
         <footer className="entry-footer">
           <p
             className={`entry-message${saving ? " processing" : visibleMessage ? ` ${visibleMessage.kind}` : ""}`}
@@ -508,11 +533,11 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable" }: {
           </p>
           <div>
             <button className="secondary-button" type="button" disabled={saving} onClick={clearEntry}>{t(currentSubmission ? "journal.new_entry" : "journal.clear")}</button>
-            <button className="secondary-button" type="button" disabled={saving || Boolean(currentSubmission)} onClick={() => void handleSave(false)}>
+            <button className="secondary-button" type="button" disabled={draftLoadFailed || saving || savedSubmission?.status === "posted" || Boolean(currentSubmission)} onClick={() => void handleSave(false)}>
               {saveOperation === "saving-draft" ? t("journal.saving_draft") : currentSubmission ? t(currentSubmission.status === "posted" ? "journal.posted_button" : "journal.draft_saved") : t("journal.save_draft")}
               <span className="shortcut">{t("journal.save_shortcut")}</span>
             </button>
-            <button className="primary-button" type="button" disabled={saving || currentSubmission?.status === "posted"} onClick={() => void handleSave(true)}>
+            <button className="primary-button" type="button" disabled={draftLoadFailed || saving || savedSubmission?.status === "posted"} onClick={() => void handleSave(true)}>
               {saveOperation === "saving-for-post" ? t("journal.saving_before_post") : saveOperation === "posting" ? t("journal.posting") : currentSubmission?.status === "draft" ? t("journal.post_saved_draft") : currentSubmission?.status === "posted" ? t("journal.posted_button") : t("journal.save_and_post")}
             </button>
           </div>

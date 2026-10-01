@@ -1,6 +1,6 @@
 use crate::{
     domain::journal_entry::{
-        DraftJournalEntry, JournalCorrectionResult, SimpleExpenseRequest, SimpleSaleRequest,
+        DraftJournalEntry, JournalLine, Side, JournalCorrectionResult, SimpleExpenseRequest, SimpleSaleRequest,
         SimpleSettlementRequest, SimpleSettlementType,
     },
     error::{AppError, AppResult},
@@ -13,6 +13,34 @@ const CASH_ACCOUNT_IDS: [&str; 2] = ["account-cash", "account-bank"];
 const EXPENSE_PAYMENT_ACCOUNT_IDS: [&str; 3] =
     ["account-cash", "account-bank", "account-other-payable"];
 const SALE_RECEIPT_ACCOUNT_IDS: [&str; 3] = ["account-cash", "account-bank", "account-receivable"];
+
+pub fn get_draft(connection: &Connection, book_id: &str, entry_id: &str) -> AppResult<DraftJournalEntry> {
+    let (transaction_date, description) = connection.query_row(
+        "SELECT transaction_date,description FROM journal_entries WHERE id=?1 AND book_id=?2 AND status='draft'",
+        params![entry_id,book_id], |r| Ok((r.get(0)?,r.get(1)?))
+    ).map_err(|e| match e {rusqlite::Error::QueryReturnedNoRows=>AppError::Validation("この帳簿に編集可能な下書きが存在しません".into()),other=>other.into()})?;
+    let mut statement=connection.prepare("SELECT account_id,side,amount_minor,memo,tax_code_id FROM journal_lines WHERE entry_id=?1 ORDER BY line_number")?;
+    let lines=statement.query_map([entry_id],|r| {
+        let side:String=r.get(1)?;
+        let side=match side.as_str() {"debit"=>Side::Debit,"credit"=>Side::Credit,_=>return Err(rusqlite::Error::InvalidQuery)};
+        Ok(JournalLine{account_id:r.get(0)?,side,amount_minor:r.get(2)?,memo:r.get(3)?,tax_code_id:r.get(4)?})
+    })?.collect::<Result<Vec<_>,_>>()?;
+    Ok(DraftJournalEntry{transaction_date,description,lines})
+}
+
+pub fn update_draft(connection:&mut Connection, book_id:&str, entry_id:&str, entry:&DraftJournalEntry)->AppResult<String> {
+    entry.validate()?;
+    let tx=connection.transaction()?;
+    get_draft(&tx,book_id,entry_id)?;
+    validate_entry_accounts(&tx,book_id,entry)?;
+    let now=Utc::now().to_rfc3339();
+    tx.execute("UPDATE journal_entries SET transaction_date=?1,description=?2,updated_at=?3 WHERE id=?4 AND book_id=?5 AND status='draft'",params![entry.transaction_date,entry.description.trim(),now,entry_id,book_id])?;
+    tx.execute("DELETE FROM journal_lines WHERE entry_id=?1",[entry_id])?;
+    for (index,line) in entry.lines.iter().enumerate() {
+        tx.execute("INSERT INTO journal_lines(id,entry_id,line_number,account_id,side,amount_minor,memo,tax_code_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![Uuid::new_v4().to_string(),entry_id,index as i64+1,line.account_id,line.side.as_str(),line.amount_minor,line.memo,line.tax_code_id,now])?;
+    }
+    tx.commit()?; Ok(entry_id.into())
+}
 
 struct ReversalSourceLine {
     line_number: i64,
@@ -38,6 +66,7 @@ pub fn save_draft(
     if book_exists != 1 {
         return Err(AppError::Validation("選択した帳簿が見つかりません".into()));
     }
+    validate_entry_accounts(&transaction, book_id, entry)?;
     for line in &entry.lines {
         let account_exists: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM book_accounts
@@ -267,6 +296,9 @@ pub fn save_simple_settlement_draft(
 
 pub fn post_entry(connection: &mut Connection, book_id: &str, entry_id: &str) -> AppResult<()> {
     let transaction = connection.transaction()?;
+    let draft = get_draft(&transaction, book_id, entry_id)?;
+    draft.validate()?;
+    validate_entry_accounts(&transaction, book_id, &draft)?;
     let status = transaction
         .query_row(
             "SELECT status FROM journal_entries WHERE id = ?1 AND book_id = ?2",
