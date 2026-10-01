@@ -43,10 +43,23 @@ pub struct SaveAccountRequest {
 }
 
 impl AccountType {
-    pub fn as_str(self) -> &'static str { match self { Self::Asset=>"asset",Self::Liability=>"liability",Self::Equity=>"equity",Self::Revenue=>"revenue",Self::Expense=>"expense" } }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Asset => "asset",
+            Self::Liability => "liability",
+            Self::Equity => "equity",
+            Self::Revenue => "revenue",
+            Self::Expense => "expense",
+        }
+    }
 }
 impl NormalSide {
-    pub fn as_str(self) -> &'static str { match self { Self::Debit=>"debit",Self::Credit=>"credit" } }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Debit => "debit",
+            Self::Credit => "credit",
+        }
+    }
 }
 
 impl AccountType {

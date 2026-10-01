@@ -307,15 +307,58 @@ fn reversing_depreciation_preserves_history_excludes_it_from_totals_and_allows_r
 
 #[test]
 fn depreciation_backfill_respects_later_years_and_catchup() {
-    let (_dir,_path,mut db)=setup();
-    let asset=phase4_repository::create_fixed_asset(&db,BUSINESS_BOOK_ID,&CreateFixedAssetRequest{name:"Backfill".into(),asset_account_id:"account-equipment".into(),acquisition_date:"2026-07-01".into(),acquisition_cost_minor:120_000,residual_value_minor:0,useful_life_years:5}).unwrap();
-    let first=phase4_repository::post_depreciation(&mut db,BUSINESS_BOOK_ID,&asset.id,2026).unwrap();
-    assert_eq!(phase4_repository::post_depreciation(&mut db,BUSINESS_BOOK_ID,&asset.id,2027).unwrap().amount_minor,24_000);
-    journal_repository::reverse_entry(&mut db,BUSINESS_BOOK_ID,&first.journal_entry_id,"en").unwrap();
-    assert_eq!(phase4_repository::post_depreciation(&mut db,BUSINESS_BOOK_ID,&asset.id,2026).unwrap().amount_minor,12_000);
-    let other=phase4_repository::create_fixed_asset(&db,BUSINESS_BOOK_ID,&CreateFixedAssetRequest{name:"Catchup".into(),asset_account_id:"account-equipment".into(),acquisition_date:"2026-07-01".into(),acquisition_cost_minor:120_000,residual_value_minor:0,useful_life_years:5}).unwrap();
-    assert_eq!(phase4_repository::post_depreciation(&mut db,BUSINESS_BOOK_ID,&other.id,2027).unwrap().amount_minor,36_000);
-    assert!(phase4_repository::post_depreciation(&mut db,BUSINESS_BOOK_ID,&other.id,2026).is_err());
+    let (_dir, _path, mut db) = setup();
+    let asset = phase4_repository::create_fixed_asset(
+        &db,
+        BUSINESS_BOOK_ID,
+        &CreateFixedAssetRequest {
+            name: "Backfill".into(),
+            asset_account_id: "account-equipment".into(),
+            acquisition_date: "2026-07-01".into(),
+            acquisition_cost_minor: 120_000,
+            residual_value_minor: 0,
+            useful_life_years: 5,
+        },
+    )
+    .unwrap();
+    let first =
+        phase4_repository::post_depreciation(&mut db, BUSINESS_BOOK_ID, &asset.id, 2026).unwrap();
+    assert_eq!(
+        phase4_repository::post_depreciation(&mut db, BUSINESS_BOOK_ID, &asset.id, 2027)
+            .unwrap()
+            .amount_minor,
+        24_000
+    );
+    journal_repository::reverse_entry(&mut db, BUSINESS_BOOK_ID, &first.journal_entry_id, "en")
+        .unwrap();
+    assert_eq!(
+        phase4_repository::post_depreciation(&mut db, BUSINESS_BOOK_ID, &asset.id, 2026)
+            .unwrap()
+            .amount_minor,
+        12_000
+    );
+    let other = phase4_repository::create_fixed_asset(
+        &db,
+        BUSINESS_BOOK_ID,
+        &CreateFixedAssetRequest {
+            name: "Catchup".into(),
+            asset_account_id: "account-equipment".into(),
+            acquisition_date: "2026-07-01".into(),
+            acquisition_cost_minor: 120_000,
+            residual_value_minor: 0,
+            useful_life_years: 5,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        phase4_repository::post_depreciation(&mut db, BUSINESS_BOOK_ID, &other.id, 2027)
+            .unwrap()
+            .amount_minor,
+        36_000
+    );
+    assert!(
+        phase4_repository::post_depreciation(&mut db, BUSINESS_BOOK_ID, &other.id, 2026).is_err()
+    );
 }
 
 #[test]

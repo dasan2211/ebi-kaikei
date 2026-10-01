@@ -23,15 +23,42 @@ pub struct JournalDeletionResult {
     pub failed_attachment_file_count: i64,
 }
 
-pub fn delete_draft(connection:&mut Connection,database_path:&Path,book_id:&str,entry_id:&str)->AppResult<JournalDeletionResult> {
-    let tx=connection.transaction()?;
-    crate::repository::journal_repository::get_draft(&tx,book_id,entry_id)?;
-    let names={let mut s=tx.prepare("SELECT storage_name FROM attachments WHERE entry_id=?1")?; let rows=s.query_map([entry_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;rows};
-    let staged=stage_attachment_files(database_path,&names)?;
-    if let Err(e)=tx.execute("DELETE FROM journal_entries WHERE id=?1 AND book_id=?2 AND status='draft'",params![entry_id,book_id]) {restore_staged_files(&staged);return Err(e.into());}
-    if let Err(e)=tx.commit(){restore_staged_files(&staged);return Err(e.into());}
-    let failed_attachment_file_count=staged.iter().filter(|(_,path)|fs::remove_file(path).is_err()).count() as i64;
-    Ok(JournalDeletionResult{deleted_entry_count:1,deleted_attachment_count:names.len() as i64,failed_attachment_file_count})
+pub fn delete_draft(
+    connection: &mut Connection,
+    database_path: &Path,
+    book_id: &str,
+    entry_id: &str,
+) -> AppResult<JournalDeletionResult> {
+    let tx = connection.transaction()?;
+    crate::repository::journal_repository::get_draft(&tx, book_id, entry_id)?;
+    let names = {
+        let mut s = tx.prepare("SELECT storage_name FROM attachments WHERE entry_id=?1")?;
+        let rows = s
+            .query_map([entry_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    let staged = stage_attachment_files(database_path, &names)?;
+    if let Err(e) = tx.execute(
+        "DELETE FROM journal_entries WHERE id=?1 AND book_id=?2 AND status='draft'",
+        params![entry_id, book_id],
+    ) {
+        restore_staged_files(&staged);
+        return Err(e.into());
+    }
+    if let Err(e) = tx.commit() {
+        restore_staged_files(&staged);
+        return Err(e.into());
+    }
+    let failed_attachment_file_count = staged
+        .iter()
+        .filter(|(_, path)| fs::remove_file(path).is_err())
+        .count() as i64;
+    Ok(JournalDeletionResult {
+        deleted_entry_count: 1,
+        deleted_attachment_count: names.len() as i64,
+        failed_attachment_file_count,
+    })
 }
 
 pub fn delete(
