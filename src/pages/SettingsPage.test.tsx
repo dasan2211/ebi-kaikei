@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPage } from "./SettingsPage";
@@ -340,5 +340,58 @@ describe("SettingsPage", () => {
     expect(mocks.selectJournalCsv).toHaveBeenCalledWith("book-business-income");
     await user.click(await screen.findByRole("button", { name: "settings.import.import" }));
     expect(mocks.importSelectedJournalCsv).toHaveBeenCalledWith("book-business-income", "csv-token");
+  });
+
+  it("clears the previous CSV preview when the native file picker is cancelled", async () => {
+    mocks.selectJournalCsv
+      .mockResolvedValueOnce({
+        token: "first-token",
+        fileName: "journal.csv",
+        preview: { entryCount: 1, lineCount: 2, totalDebitMinor: 100, totalCreditMinor: 100 }
+      })
+      .mockResolvedValueOnce(null);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+
+    const chooseFile = screen.getByRole("button", { name: "settings.import.file" });
+    await user.click(chooseFile);
+    expect(await screen.findByLabelText("settings.import.preview_label")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "settings.import.import" })).toBeEnabled();
+
+    await user.click(chooseFile);
+    await waitFor(() => {
+      expect(screen.queryByLabelText("settings.import.preview_label")).not.toBeInTheDocument();
+      expect(screen.queryByText("journal.csv")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "settings.import.import" })).toBeDisabled();
+    });
+    expect(mocks.importSelectedJournalCsv).not.toHaveBeenCalled();
+  });
+
+  it("keeps a changed-file CSV preview available for retry after import rejection", async () => {
+    mocks.selectJournalCsv.mockResolvedValue({
+      token: "retry-token",
+      fileName: "journal.csv",
+      preview: { entryCount: 1, lineCount: 2, totalDebitMinor: 100, totalCreditMinor: 100 }
+    });
+    mocks.importSelectedJournalCsv
+      .mockRejectedValueOnce(new Error("CSV changed after preview"))
+      .mockResolvedValueOnce({ importedEntryCount: 1, importedLineCount: 2 });
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+
+    await user.click(screen.getByRole("button", { name: "settings.import.file" }));
+    await screen.findByLabelText("settings.import.preview_label");
+    await user.click(screen.getByRole("button", { name: "settings.import.import" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("settings.import.error");
+    expect(screen.getByLabelText("settings.import.preview_label")).toBeInTheDocument();
+    expect(screen.getByText("journal.csv")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "settings.import.import" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "settings.import.import" }));
+    await waitFor(() => expect(mocks.importSelectedJournalCsv).toHaveBeenCalledTimes(2));
+    expect(mocks.importSelectedJournalCsv).toHaveBeenNthCalledWith(2, "book-business-income", "retry-token");
+    expect(await screen.findByText("settings.import.imported")).toBeInTheDocument();
+    expect(screen.queryByLabelText("settings.import.preview_label")).not.toBeInTheDocument();
   });
 });
