@@ -13,6 +13,7 @@ export type BackupFile = {
 export type RestoreResult = {
   restoredFileName: string;
   safetyBackupFileName: string;
+  warning?: string | null;
 };
 
 export type AutomaticBackupSettings = {

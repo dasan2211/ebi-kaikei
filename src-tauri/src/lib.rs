@@ -15,7 +15,13 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
             let database_path = app_data_dir.join("accounting.sqlite");
+            let mut recovery_connection = rusqlite::Connection::open(&database_path)?;
+            application::backup::recover_pending_restore(&mut recovery_connection, &database_path)
+                .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+            drop(recovery_connection);
             let connection = open_database(&database_path)
+                .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+            application::attachments::recover_deletions(&connection, &database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
             app.manage(Database::new(connection, database_path));
             Ok(())

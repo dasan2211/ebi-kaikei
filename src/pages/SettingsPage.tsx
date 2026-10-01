@@ -146,6 +146,7 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
         fileName: result.restoredFileName,
         safetyBackup: result.safetyBackupFileName
       }));
+      if (result.warning) window.alert(result.warning);
       onDatabaseRestored?.();
     } catch (reason) {
       setBackupError(errorText(reason));

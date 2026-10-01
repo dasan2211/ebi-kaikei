@@ -188,32 +188,156 @@ pub fn delete(
         }
         return Ok(());
     };
-    let path = attachment_directory(database_path)?.join(storage_name);
-    let staged_path = path.with_extension("deleting");
+    validate_storage_name(&storage_name)?;
+    let path = attachment_directory(database_path)?.join(&storage_name);
+    let staged_path = deletion_stage_path(&path);
     if path.is_file() {
         fs::rename(&path, &staged_path)?;
     }
+    let mut file_stage = AttachmentDeleteStage::new(path, staged_path);
     let transaction = connection.transaction()?;
     let deleted = transaction.execute(
         "DELETE FROM attachments WHERE id = ?1 AND book_id = ?2",
         params![attachment_id, book_id],
     )?;
     if deleted != 1 {
-        if staged_path.is_file() {
-            let _ = fs::rename(&staged_path, &path);
-        }
         return Err(AppError::Validation("The attachment does not exist".into()));
     }
-    if let Err(error) = transaction.commit() {
-        if staged_path.is_file() {
-            let _ = fs::rename(&staged_path, &path);
-        }
-        return Err(error.into());
+    transaction.commit()?;
+    file_stage.finish();
+    Ok(())
+}
+
+/// Reconcile attachment files left in the deleting stage by an interrupted delete.
+/// Metadata is the commit record: retain the original file while metadata exists,
+/// and finish removing a staged file after metadata has been deleted.
+pub fn recover_deletions(connection: &Connection, database_path: &Path) -> AppResult<()> {
+    let directory = attachment_directory(database_path)?;
+    if !directory.is_dir() {
+        return Ok(());
     }
-    if staged_path.is_file() {
-        fs::remove_file(staged_path)?;
+    for entry in fs::read_dir(&directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let staged_path = entry.path();
+        let Some(file_name) = staged_path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let (storage_name, has_metadata) =
+            if let Some(storage_name) = staged_deletion_storage_name(&staged_path) {
+                let has_metadata: bool = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attachments WHERE storage_name = ?1)",
+                    [&storage_name],
+                    |row| row.get(0),
+                )?;
+                (Some(storage_name), has_metadata)
+            } else if let Some(attachment_id) = legacy_deletion_attachment_id(file_name) {
+                let storage_name = connection
+                    .query_row(
+                        "SELECT storage_name FROM attachments WHERE id = ?1",
+                        [&attachment_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                let has_metadata = storage_name.is_some();
+                (storage_name, has_metadata)
+            } else {
+                continue;
+            };
+        let Some(storage_name) = storage_name else {
+            fs::remove_file(staged_path)?;
+            continue;
+        };
+        validate_storage_name(&storage_name)?;
+        let original_path = directory.join(&storage_name);
+        if has_metadata {
+            if original_path.exists() {
+                fs::remove_file(staged_path)?;
+            } else {
+                fs::rename(staged_path, original_path)?;
+            }
+        } else {
+            fs::remove_file(staged_path)?;
+        }
     }
     Ok(())
+}
+
+struct AttachmentDeleteStage {
+    original_path: PathBuf,
+    staged_path: PathBuf,
+    committed: bool,
+}
+
+impl AttachmentDeleteStage {
+    fn new(original_path: PathBuf, staged_path: PathBuf) -> Self {
+        Self {
+            original_path,
+            staged_path,
+            committed: false,
+        }
+    }
+
+    fn finish(&mut self) {
+        self.committed = true;
+        // A failed cleanup is safe to leave for recover_deletions at startup.
+        let _ = fs::remove_file(&self.staged_path);
+    }
+}
+
+impl Drop for AttachmentDeleteStage {
+    fn drop(&mut self) {
+        if !self.committed && self.staged_path.is_file() && !self.original_path.exists() {
+            let _ = fs::rename(&self.staged_path, &self.original_path);
+        }
+    }
+}
+
+fn deletion_stage_path(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment");
+    path.with_file_name(format!(".{file_name}.deleting"))
+}
+
+fn staged_deletion_storage_name(path: &Path) -> Option<String> {
+    let file_name = path.file_name()?.to_str()?;
+    let storage_name = file_name.strip_prefix('.')?.strip_suffix(".deleting")?;
+    if storage_name.is_empty()
+        || Path::new(storage_name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(storage_name)
+    {
+        return None;
+    }
+    Some(storage_name.to_owned())
+}
+
+fn validate_storage_name(storage_name: &str) -> AppResult<()> {
+    if storage_name.is_empty()
+        || storage_name == "."
+        || storage_name == ".."
+        || Path::new(storage_name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(storage_name)
+        || storage_name.contains(['/', '\\', '\0'])
+    {
+        return Err(AppError::Validation(
+            "Invalid attachment storage path".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn legacy_deletion_attachment_id(file_name: &str) -> Option<String> {
+    let attachment_id = file_name.strip_suffix(".deleting")?;
+    Uuid::parse_str(attachment_id).ok()?;
+    Some(attachment_id.to_owned())
 }
 
 fn find(connection: &Connection, book_id: &str, attachment_id: &str) -> AppResult<Attachment> {
@@ -402,6 +526,129 @@ fn open_external_url(_external_url: &str) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        application::initial_setup,
+        database::open_database,
+        domain::journal_entry::{DraftJournalEntry, JournalLine, Side},
+        repository::journal_repository,
+    };
+
+    fn setup_attachment() -> (tempfile::TempDir, PathBuf, Connection, Attachment) {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        let entry_id = journal_repository::save_draft(
+            &mut connection,
+            crate::domain::book::BUSINESS_BOOK_ID,
+            &DraftJournalEntry {
+                transaction_date: "2026-08-13".into(),
+                description: "Receipt".into(),
+                lines: vec![
+                    JournalLine {
+                        account_id: "account-cash".into(),
+                        side: Side::Debit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                    JournalLine {
+                        account_id: "account-sales".into(),
+                        side: Side::Credit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                ],
+            },
+        )
+        .expect("save entry");
+        let attachment = add(
+            &connection,
+            &database_path,
+            crate::domain::book::BUSINESS_BOOK_ID,
+            &entry_id,
+            "receipt.pdf",
+            b"%PDF-1.7 receipt",
+        )
+        .expect("add attachment");
+        (directory, database_path, connection, attachment)
+    }
+
+    #[test]
+    fn delete_restores_the_file_when_the_database_delete_fails() {
+        let (_directory, database_path, mut connection, attachment) = setup_attachment();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_attachment_delete BEFORE DELETE ON attachments
+                 BEGIN SELECT RAISE(FAIL, 'delete blocked'); END;",
+            )
+            .expect("install failing trigger");
+        let storage_name: String = connection
+            .query_row(
+                "SELECT storage_name FROM attachments WHERE id = ?1",
+                [&attachment.id],
+                |row| row.get(0),
+            )
+            .expect("read storage name");
+
+        assert!(delete(
+            &mut connection,
+            &database_path,
+            crate::domain::book::BUSINESS_BOOK_ID,
+            &attachment.id,
+        )
+        .is_err());
+
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM attachments WHERE id = ?1",
+                    [&attachment.id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .expect("check metadata"),
+            1
+        );
+        assert!(attachment_directory(&database_path)
+            .unwrap()
+            .join(storage_name)
+            .is_file());
+    }
+
+    #[test]
+    fn recovery_restores_files_with_metadata_and_removes_orphaned_stages() {
+        let (_directory, database_path, connection, attachment) = setup_attachment();
+        let directory = attachment_directory(&database_path).unwrap();
+        let storage_name: String = connection
+            .query_row(
+                "SELECT storage_name FROM attachments WHERE id = ?1",
+                [&attachment.id],
+                |row| row.get(0),
+            )
+            .expect("read storage name");
+        let original = directory.join(&storage_name);
+        let staged = directory.join(format!(".{storage_name}.deleting"));
+        fs::rename(&original, &staged).expect("simulate interrupted delete");
+
+        recover_deletions(&connection, &database_path).expect("recover pending delete");
+        assert!(original.is_file());
+        assert!(!staged.exists());
+
+        let legacy_staged = original.with_extension("deleting");
+        fs::rename(&original, &legacy_staged).expect("simulate older interrupted delete");
+        recover_deletions(&connection, &database_path).expect("recover old staged filename");
+        assert!(original.is_file());
+        assert!(!legacy_staged.exists());
+
+        fs::rename(&original, &staged).expect("stage again");
+        connection
+            .execute("DELETE FROM attachments WHERE id = ?1", [&attachment.id])
+            .expect("remove metadata to simulate committed delete");
+        recover_deletions(&connection, &database_path).expect("finish pending delete");
+        assert!(!original.exists());
+        assert!(!staged.exists());
+    }
 
     #[test]
     fn file_type_detection_uses_content_not_the_extension() {
@@ -413,6 +660,8 @@ mod tests {
     fn original_names_cannot_escape_the_attachment_directory() {
         assert!(validate_original_name("../receipt.pdf").is_err());
         assert!(validate_original_name("receipt.pdf").is_ok());
+        assert!(validate_storage_name("../receipt.pdf").is_err());
+        assert!(validate_storage_name("receipt.pdf").is_ok());
     }
 
     #[test]

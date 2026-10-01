@@ -1,12 +1,13 @@
 use crate::{
-    database::LATEST_SCHEMA_VERSION,
+    database::{self, LATEST_SCHEMA_VERSION},
     error::{AppError, AppResult},
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{backup::Progress, Connection, OpenFlags, MAIN_DB};
-use serde::Serialize;
+use rusqlite::{backup::Progress, Connection, OpenFlags, OptionalExtension, MAIN_DB};
+use serde::{Deserialize, Serialize};
 use std::{
-    fs,
+    fs::{self, File},
+    io::Write,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -28,6 +29,28 @@ pub struct BackupFile {
 pub struct RestoreResult {
     pub restored_file_name: String,
     pub safety_backup_file_name: String,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RestorePhase {
+    Prepared,
+    Committed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreMarker {
+    database_path: PathBuf,
+    source_path: PathBuf,
+    normalized_source_path: PathBuf,
+    safety_backup_path: PathBuf,
+    live_attachments_path: PathBuf,
+    restore_stage_path: PathBuf,
+    previous_attachments_path: PathBuf,
+    had_previous_attachments: bool,
+    phase: RestorePhase,
 }
 
 pub fn list(database_path: &Path) -> AppResult<Vec<BackupFile>> {
@@ -130,8 +153,20 @@ pub fn restore_from_directories(
     safety_snapshot_directory: &Path,
     file_name: &str,
 ) -> AppResult<RestoreResult> {
+    recover_pending_restore(connection, database_path)?;
+    if restore_marker_path(database_path)?.exists()
+        || committed_restore_marker_path(database_path)?.exists()
+    {
+        return Err(AppError::Validation(
+            "A previous restore still needs temporary-file cleanup".into(),
+        ));
+    }
     let source_path = checked_backup_path(source_directory, file_name)?;
-    validate_backup_bundle(&source_path)?;
+    let mut normalized_source = normalize_backup_source(&source_path)?;
+    validate_backup_bundle_with_attachments(
+        &normalized_source.path,
+        &backup_attachment_directory(&source_path),
+    )?;
     let safety_backup = create_with_prefix(
         connection,
         database_path,
@@ -144,36 +179,118 @@ pub fn restore_from_directories(
         .with_file_name(format!(".attachments-restore-{}", Uuid::new_v4().simple()));
     let previous_stage = live_attachments
         .with_file_name(format!(".attachments-previous-{}", Uuid::new_v4().simple()));
-    copy_directory(&backup_attachment_directory(&source_path), &restore_stage)?;
-    if live_attachments.exists() {
-        fs::rename(&live_attachments, &previous_stage)?;
+    if let Err(error) = copy_directory(&backup_attachment_directory(&source_path), &restore_stage) {
+        let _ = fs::remove_dir_all(&restore_stage);
+        return Err(error);
     }
-    if let Err(error) = fs::rename(&restore_stage, &live_attachments) {
-        if previous_stage.exists() {
-            let _ = fs::rename(&previous_stage, &live_attachments);
-        }
-        return Err(error.into());
+    let marker = RestoreMarker {
+        database_path: absolute_path(database_path)?,
+        source_path: absolute_path(&source_path)?,
+        normalized_source_path: absolute_path(&normalized_source.path)?,
+        safety_backup_path: absolute_path(
+            &safety_snapshot_directory.join(&safety_backup.file_name),
+        )?,
+        live_attachments_path: absolute_path(&live_attachments)?,
+        restore_stage_path: absolute_path(&restore_stage)?,
+        previous_attachments_path: absolute_path(&previous_stage)?,
+        had_previous_attachments: live_attachments.exists(),
+        phase: RestorePhase::Prepared,
+    };
+    if let Err(error) = write_restore_marker(database_path, &marker) {
+        let _ = fs::remove_dir_all(&restore_stage);
+        return Err(error);
     }
 
-    if let Err(error) = connection.restore(MAIN_DB, &source_path, None::<fn(Progress)>) {
-        let _ = fs::remove_dir_all(&live_attachments);
-        if previous_stage.exists() {
-            let _ = fs::rename(&previous_stage, &live_attachments);
+    let restore_result = (|| -> AppResult<()> {
+        if marker.had_previous_attachments {
+            fs::rename(&live_attachments, &previous_stage)?;
         }
-        return Err(error.into());
+        fs::rename(&restore_stage, &live_attachments)?;
+        connection.restore(MAIN_DB, &normalized_source.path, None::<fn(Progress)>)?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
+        )?;
+        validate_connection(connection)?;
+        Ok(())
+    })();
+    if let Err(error) = restore_result {
+        return match recover_pending_restore(connection, database_path) {
+            Ok(()) => Err(error),
+            Err(rollback_error) => Err(AppError::Validation(format!(
+                "Restore failed ({error}); recovery is pending ({rollback_error})"
+            ))),
+        };
     }
-    connection.execute_batch(
-        "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
-    )?;
-    validate_connection(connection)?;
-    if previous_stage.exists() {
-        fs::remove_dir_all(previous_stage)?;
+
+    let mut committed_marker = marker;
+    committed_marker.phase = RestorePhase::Committed;
+    if let Err(error) = write_restore_marker(database_path, &committed_marker) {
+        return match recover_pending_restore(connection, database_path) {
+            Ok(()) => Err(error),
+            Err(rollback_error) => Err(AppError::Validation(format!(
+                "Restore could not be committed ({error}); recovery is pending ({rollback_error})"
+            ))),
+        };
+    }
+    normalized_source.preserve_for_recovery = true;
+    let warning = cleanup_committed_restore(database_path, &committed_marker)
+        .err()
+        .map(|error| {
+            format!("Restore succeeded, but temporary cleanup will retry at startup: {error}")
+        });
+    if warning.is_none() {
+        normalized_source.preserve_for_recovery = false;
     }
 
     Ok(RestoreResult {
         restored_file_name: file_name.to_owned(),
         safety_backup_file_name: safety_backup.file_name,
+        warning,
     })
+}
+
+/// Recover an interrupted restore before exposing the database to normal use.
+/// A prepared operation rolls back from its safety snapshot; a committed operation
+/// only retries cleanup and keeps the newly restored database.
+pub fn recover_pending_restore(connection: &mut Connection, database_path: &Path) -> AppResult<()> {
+    let committed_path = committed_restore_marker_path(database_path)?;
+    let prepared_path = restore_marker_path(database_path)?;
+    let marker_path = if committed_path.is_file() {
+        committed_path
+    } else if prepared_path.is_file() {
+        prepared_path
+    } else {
+        return Ok(());
+    };
+    let marker: RestoreMarker =
+        serde_json::from_slice(&fs::read(&marker_path)?).map_err(|error| {
+            AppError::Validation(format!("Invalid restore recovery marker: {error}"))
+        })?;
+    validate_restore_marker(database_path, &marker)?;
+    match marker.phase {
+        RestorePhase::Committed => {
+            // Preserve the committed result even if cleanup remains blocked. The
+            // marker stays in place and the next startup can retry the cleanup.
+            let _ = cleanup_committed_restore(database_path, &marker);
+            Ok(())
+        }
+        RestorePhase::Prepared => {
+            let normalized_safety = normalize_backup_source(&marker.safety_backup_path)?;
+            validate_backup_bundle_with_attachments(
+                &normalized_safety.path,
+                &backup_attachment_directory(&marker.safety_backup_path),
+            )?;
+            connection.restore(MAIN_DB, &normalized_safety.path, None::<fn(Progress)>)?;
+            connection.execute_batch(
+                "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
+            )?;
+            validate_connection(connection)?;
+            rollback_attachment_exchange(&marker)?;
+            cleanup_prepared_restore(database_path, &marker)?;
+            remove_restore_marker(database_path)?;
+            Ok(())
+        }
+    }
 }
 
 fn create_with_prefix(
@@ -341,8 +458,11 @@ fn validate_database(path: &Path) -> AppResult<()> {
 }
 
 fn validate_backup_bundle(path: &Path) -> AppResult<()> {
+    validate_backup_bundle_with_attachments(path, &backup_attachment_directory(path))
+}
+
+fn validate_backup_bundle_with_attachments(path: &Path, attachments: &Path) -> AppResult<()> {
     validate_database(path)?;
-    let attachments = backup_attachment_directory(path);
     if !attachments.is_dir() {
         return Err(AppError::Validation(
             "The backup attachment directory is missing".into(),
@@ -387,16 +507,273 @@ fn validate_connection(connection: &Connection) -> AppResult<()> {
             "Unsupported backup schema version: {version}"
         )));
     }
-    let required_tables: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM sqlite_master
-         WHERE type = 'table' AND name IN ('accounts', 'books', 'book_accounts', 'journal_entries', 'journal_lines')",
-        [],
-        |row| row.get(0),
-    )?;
-    if required_tables != 5 {
+    const REQUIRED_TABLES: &[&str] = &[
+        "accounts",
+        "app_settings",
+        "books",
+        "book_accounts",
+        "tax_codes",
+        "journal_entries",
+        "journal_lines",
+        "fixed_assets",
+        "fixed_asset_depreciations",
+        "inventory_counts",
+        "attachments",
+        "evidence_links",
+        "journal_templates",
+        "journal_template_lines",
+    ];
+    let mut statement =
+        connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    let table_names = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    if REQUIRED_TABLES
+        .iter()
+        .any(|required| !table_names.contains(*required))
+    {
         return Err(AppError::Validation(
             "The selected file is not an EBI Kaikei database".into(),
         ));
+    }
+
+    let foreign_key_violation = {
+        let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
+        let mut rows = statement.query([])?;
+        rows.next()?.is_some()
+    };
+    if foreign_key_violation {
+        return Err(AppError::Validation(
+            "The backup contains a foreign key violation".into(),
+        ));
+    }
+
+    let unbalanced_entry: Option<String> = connection
+        .query_row(
+            "SELECT je.id
+             FROM journal_entries je
+             LEFT JOIN journal_lines jl ON jl.entry_id = je.id
+             WHERE je.status IN ('posted', 'reversed')
+             GROUP BY je.id
+             HAVING COUNT(jl.id) < 2
+                OR COALESCE(SUM(CASE WHEN jl.side = 'debit' THEN jl.amount_minor ELSE 0 END), 0)
+                   != COALESCE(SUM(CASE WHEN jl.side = 'credit' THEN jl.amount_minor ELSE 0 END), 0)
+             LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if unbalanced_entry.is_some() {
+        return Err(AppError::Validation(
+            "A posted or reversed journal entry is not balanced".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct NormalizedBackup {
+    path: PathBuf,
+    preserve_for_recovery: bool,
+}
+
+impl Drop for NormalizedBackup {
+    fn drop(&mut self) {
+        if !self.preserve_for_recovery {
+            let _ = remove_database_files(&self.path);
+        }
+    }
+}
+
+fn normalize_backup_source(source_path: &Path) -> AppResult<NormalizedBackup> {
+    let parent = source_path
+        .parent()
+        .ok_or_else(|| AppError::Validation("The backup directory is unavailable".into()))?;
+    let path = parent.join(format!(
+        ".ebi-kaikei-restore-{}.tmp.sqlite",
+        Uuid::new_v4().simple()
+    ));
+    let normalized = NormalizedBackup {
+        path,
+        preserve_for_recovery: false,
+    };
+    fs::copy(source_path, &normalized.path)?;
+    drop(database::open_database(&normalized.path)?);
+    validate_database(&normalized.path)?;
+    Ok(normalized)
+}
+
+fn restore_marker_path(database_path: &Path) -> AppResult<PathBuf> {
+    marker_path_with_suffix(database_path, "pending")
+}
+
+fn committed_restore_marker_path(database_path: &Path) -> AppResult<PathBuf> {
+    marker_path_with_suffix(database_path, "committed")
+}
+
+fn marker_path_with_suffix(database_path: &Path, suffix: &str) -> AppResult<PathBuf> {
+    let parent = database_path
+        .parent()
+        .ok_or_else(|| AppError::Validation("The database directory is unavailable".into()))?;
+    let name = database_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Validation("The database file name is unavailable".into()))?;
+    Ok(parent.join(format!(".{name}.restore-{suffix}.json")))
+}
+
+fn absolute_path(path: &Path) -> AppResult<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+fn write_restore_marker(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
+    let marker_path = match marker.phase {
+        RestorePhase::Prepared => restore_marker_path(database_path)?,
+        RestorePhase::Committed => committed_restore_marker_path(database_path)?,
+    };
+    let temporary_path =
+        marker_path.with_file_name(format!(".restore-marker-{}.tmp", Uuid::new_v4().simple()));
+    let payload = serde_json::to_vec(marker).map_err(|error| {
+        AppError::Validation(format!("Could not encode restore marker: {error}"))
+    })?;
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&temporary_path)?;
+    file.write_all(&payload)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary_path, &marker_path)?;
+    if let Some(parent) = marker_path.parent() {
+        if let Ok(directory) = File::open(parent) {
+            let _ = directory.sync_all();
+        }
+    }
+    Ok(())
+}
+
+fn validate_restore_marker(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
+    let expected_database = absolute_path(database_path)?;
+    let expected_attachments = absolute_path(&attachment_directory(database_path)?)?;
+    let Some(expected_parent) = expected_attachments.parent() else {
+        return Err(AppError::Validation(
+            "Invalid attachment recovery path".into(),
+        ));
+    };
+    let valid_stage_path = |path: &Path, prefix: &str| {
+        path.parent() == Some(expected_parent)
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(prefix))
+    };
+    let source_name = marker
+        .source_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let safety_name = marker
+        .safety_backup_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let normalized_name = marker
+        .normalized_source_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if marker.database_path != expected_database
+        || marker.live_attachments_path != expected_attachments
+        || !valid_stage_path(&marker.restore_stage_path, ".attachments-restore-")
+        || !valid_stage_path(&marker.previous_attachments_path, ".attachments-previous-")
+        || !(source_name.starts_with(BACKUP_PREFIX)
+            || source_name.starts_with(AUTOMATIC_BACKUP_PREFIX)
+            || source_name.starts_with(PRE_RESTORE_PREFIX))
+        || !marker.safety_backup_path.is_file()
+        || !safety_name.starts_with(PRE_RESTORE_PREFIX)
+        || marker.normalized_source_path.parent() != marker.source_path.parent()
+        || !normalized_name.starts_with(".ebi-kaikei-restore-")
+        || !normalized_name.ends_with(".tmp.sqlite")
+    {
+        return Err(AppError::Validation(
+            "Restore recovery marker paths are invalid".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn rollback_attachment_exchange(marker: &RestoreMarker) -> AppResult<()> {
+    if marker.previous_attachments_path.exists() {
+        if marker.live_attachments_path.exists() {
+            fs::remove_dir_all(&marker.live_attachments_path)?;
+        }
+        fs::rename(
+            &marker.previous_attachments_path,
+            &marker.live_attachments_path,
+        )?;
+    } else if !marker.had_previous_attachments && !marker.restore_stage_path.exists() {
+        if marker.live_attachments_path.exists() {
+            fs::remove_dir_all(&marker.live_attachments_path)?;
+        }
+    }
+    if marker.restore_stage_path.exists() {
+        fs::remove_dir_all(&marker.restore_stage_path)?;
+    }
+    Ok(())
+}
+
+fn cleanup_prepared_restore(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
+    if marker.restore_stage_path.exists() {
+        fs::remove_dir_all(&marker.restore_stage_path)?;
+    }
+    remove_database_files(&marker.normalized_source_path)?;
+    remove_restore_marker(database_path)
+}
+
+fn cleanup_committed_restore(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
+    if marker.previous_attachments_path.exists() {
+        fs::remove_dir_all(&marker.previous_attachments_path)?;
+    }
+    if marker.restore_stage_path.exists() {
+        fs::remove_dir_all(&marker.restore_stage_path)?;
+    }
+    remove_database_files(&marker.normalized_source_path)?;
+    remove_restore_marker(database_path)
+}
+
+fn remove_database_files(path: &Path) -> AppResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::Validation("The database directory is unavailable".into()))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Validation("The database file name is unavailable".into()))?;
+    for file_path in [
+        path.to_path_buf(),
+        parent.join(format!("{name}-wal")),
+        parent.join(format!("{name}-shm")),
+    ] {
+        match fs::remove_file(file_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn remove_restore_marker(database_path: &Path) -> AppResult<()> {
+    for path in [
+        restore_marker_path(database_path)?,
+        committed_restore_marker_path(database_path)?,
+    ] {
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
     }
     Ok(())
 }
@@ -404,7 +781,12 @@ fn validate_connection(connection: &Connection) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{application::initial_setup, database::open_database};
+    use crate::{
+        application::initial_setup,
+        database::open_database,
+        domain::journal_entry::{DraftJournalEntry, JournalLine, Side},
+        repository::journal_repository,
+    };
 
     #[test]
     fn backup_and_restore_replace_the_live_database_safely() {
@@ -452,5 +834,228 @@ mod tests {
         let error = restore(&mut connection, &database_path, "../outside.sqlite")
             .expect_err("reject traversal");
         assert!(error.to_string().contains("Invalid backup file name"));
+    }
+
+    #[test]
+    fn backup_validation_rejects_unbalanced_posted_entries() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        let entry_id = journal_repository::save_draft(
+            &mut connection,
+            crate::domain::book::BUSINESS_BOOK_ID,
+            &DraftJournalEntry {
+                transaction_date: "2026-08-13".into(),
+                description: "Balanced entry".into(),
+                lines: vec![
+                    JournalLine {
+                        account_id: "account-cash".into(),
+                        side: Side::Debit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                    JournalLine {
+                        account_id: "account-sales".into(),
+                        side: Side::Credit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                ],
+            },
+        )
+        .expect("save entry");
+        journal_repository::post_entry(
+            &mut connection,
+            crate::domain::book::BUSINESS_BOOK_ID,
+            &entry_id,
+        )
+        .expect("post entry");
+        connection
+            .execute(
+                "UPDATE journal_lines SET amount_minor = 101
+                 WHERE entry_id = ?1 AND side = 'debit'",
+                [&entry_id],
+            )
+            .expect("corrupt posted entry");
+
+        assert!(validate_connection(&connection)
+            .expect_err("reject unbalanced posted entry")
+            .to_string()
+            .contains("balance"));
+
+        connection
+            .execute(
+                "UPDATE journal_lines SET amount_minor = 100
+                 WHERE entry_id = ?1 AND side = 'debit'",
+                [&entry_id],
+            )
+            .expect("repair entry");
+        connection
+            .execute(
+                "UPDATE journal_entries SET status = 'reversed' WHERE id = ?1",
+                [&entry_id],
+            )
+            .expect("mark entry reversed");
+        connection
+            .execute(
+                "UPDATE journal_lines SET amount_minor = 101
+                 WHERE entry_id = ?1 AND side = 'debit'",
+                [&entry_id],
+            )
+            .expect("corrupt reversed entry");
+        assert!(validate_connection(&connection)
+            .expect_err("reject unbalanced reversed entry")
+            .to_string()
+            .contains("balance"));
+    }
+
+    #[test]
+    fn backup_validation_checks_foreign_keys_and_all_core_tables() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        connection
+            .execute_batch("PRAGMA foreign_keys = OFF;")
+            .expect("disable foreign keys");
+        connection
+            .execute(
+                "UPDATE accounts SET parent_id = 'missing-parent' WHERE id = 'account-cash'",
+                [],
+            )
+            .expect("create foreign key violation");
+        assert!(validate_connection(&connection)
+            .expect_err("reject foreign key violation")
+            .to_string()
+            .contains("foreign key"));
+        drop(connection);
+
+        let missing_table_path = directory.path().join("missing-table.sqlite");
+        fs::copy(&database_path, &missing_table_path).expect("copy database");
+        let missing_table = Connection::open(&missing_table_path).expect("open copy");
+        missing_table
+            .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE tax_codes;")
+            .expect("remove a required table");
+        assert!(validate_database(&missing_table_path)
+            .expect_err("reject missing required table")
+            .to_string()
+            .contains("not an EBI Kaikei database"));
+    }
+
+    #[test]
+    fn restore_migrates_a_copy_and_leaves_older_backup_unchanged() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        let backups = directory.path().join("backups");
+        let backup =
+            create_in_directory(&connection, &database_path, &backups).expect("create backup");
+        let backup_path = backups.join(&backup.file_name);
+        Connection::open(&backup_path)
+            .expect("open backup for legacy version simulation")
+            .execute_batch(
+                "ALTER TABLE book_accounts DROP COLUMN name_override; PRAGMA user_version = 15;",
+            )
+            .expect("mark backup as prior schema");
+
+        restore_from_directories(
+            &mut connection,
+            &database_path,
+            &backups,
+            &backups,
+            &backup.file_name,
+        )
+        .expect("restore and migrate backup copy");
+
+        let source_version: i64 =
+            Connection::open_with_flags(&backup_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("reopen source backup")
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read source version");
+        let restored_version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("read restored version");
+        assert_eq!(source_version, 15);
+        assert_eq!(restored_version, LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn pending_restore_recovery_restores_the_safety_database_and_old_attachments() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        let attachments = crate::application::attachments::attachment_directory(&database_path)
+            .expect("attachment directory");
+        fs::create_dir_all(&attachments).expect("create attachment directory");
+        fs::write(attachments.join("old.pdf"), b"old attachment").expect("write old file");
+        let backups = directory.path().join("backups");
+        let safety = create_with_prefix(&connection, &database_path, &backups, PRE_RESTORE_PREFIX)
+            .expect("create safety snapshot");
+        let safety_path = backups.join(&safety.file_name);
+        Connection::open(&safety_path)
+            .expect("open safety snapshot for prior-version simulation")
+            .execute_batch(
+                "ALTER TABLE book_accounts DROP COLUMN name_override; PRAGMA user_version = 15;",
+            )
+            .expect("mark safety snapshot as prior schema");
+        let source = create_in_directory(&connection, &database_path, &backups)
+            .expect("create source backup");
+        let source_path = backups.join(&source.file_name);
+        let normalized_source_path = backups.join(".ebi-kaikei-restore-interrupted.tmp.sqlite");
+        fs::copy(&source_path, &normalized_source_path).expect("copy source backup");
+
+        let restore_stage = attachments.with_file_name(".attachments-restore-interrupted");
+        let previous_stage = attachments.with_file_name(".attachments-previous-interrupted");
+        fs::rename(&attachments, &previous_stage).expect("stage old attachments");
+        fs::create_dir_all(&attachments).expect("install replacement directory");
+        fs::write(attachments.join("new.pdf"), b"new attachment").expect("write new file");
+        connection
+            .execute(
+                "UPDATE accounts SET name = 'Interrupted restore' WHERE id = 'account-cash'",
+                [],
+            )
+            .expect("simulate partial database restore");
+        let marker = RestoreMarker {
+            database_path: absolute_path(&database_path).unwrap(),
+            source_path: absolute_path(&source_path).unwrap(),
+            normalized_source_path: absolute_path(&normalized_source_path).unwrap(),
+            safety_backup_path: absolute_path(&backups.join(&safety.file_name)).unwrap(),
+            live_attachments_path: absolute_path(&attachments).unwrap(),
+            restore_stage_path: absolute_path(&restore_stage).unwrap(),
+            previous_attachments_path: absolute_path(&previous_stage).unwrap(),
+            had_previous_attachments: true,
+            phase: RestorePhase::Prepared,
+        };
+        assert!(
+            validate_restore_marker(&database_path, &marker).is_ok(),
+            "invalid recovery marker: {marker:#?}"
+        );
+        write_restore_marker(&database_path, &marker).expect("write recovery marker");
+
+        recover_pending_restore(&mut connection, &database_path).expect("recover pending restore");
+
+        let name: String = connection
+            .query_row(
+                "SELECT name FROM accounts WHERE id = 'account-cash'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read recovered account");
+        assert_ne!(name, "Interrupted restore");
+        assert!(attachments.join("old.pdf").is_file());
+        assert!(!attachments.join("new.pdf").exists());
+        assert!(!restore_marker_path(&database_path).unwrap().exists());
+        assert!(!normalized_source_path.exists());
+        let safety_version: i64 =
+            Connection::open_with_flags(&safety_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("reopen original safety backup")
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read original safety version");
+        assert_eq!(safety_version, 15);
     }
 }
