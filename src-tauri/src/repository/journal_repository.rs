@@ -584,7 +584,7 @@ fn validate_entry_accounts(
         )?;
         if account_exists != 1 {
             return Err(AppError::Validation(
-                "The corrected entry contains an account unavailable in this book".into(),
+                "選択した帳簿では使用できない勘定科目が含まれています".into(),
             ));
         }
         validate_tax_code(
