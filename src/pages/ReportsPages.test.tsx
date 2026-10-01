@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GeneralLedgerPage } from "./GeneralLedgerPage";
 import { JournalBookPage } from "./JournalBookPage";
 import { TrialBalancePage } from "./TrialBalancePage";
@@ -124,6 +124,10 @@ beforeEach(() => {
   mocks.listGeneralLedger.mockReset().mockResolvedValue(ledgerPage);
   mocks.reviseJournalEntry.mockReset().mockResolvedValue({ reversalEntryId: "reversal-1", replacementEntryId: "replacement-1" });
   mocks.reverseJournalEntry.mockReset().mockResolvedValue({ reversalEntryId: "reversal-1", replacementEntryId: null });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("report pages", () => {
@@ -297,5 +301,66 @@ describe("report pages", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "common.close" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("does not delete a draft when the confirmation is cancelled", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      items: [{ ...journalPage.items[0], status: "draft" }]
+    });
+    const user = userEvent.setup();
+    render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+
+    await user.click(screen.getByRole("button", { name: "common.delete" }));
+
+    expect(confirm).toHaveBeenCalledWith("journal_book.draft_delete_confirm");
+    expect(mocks.deleteDraftEntry).not.toHaveBeenCalled();
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports attachment cleanup failures after deleting a draft and reloads the journal", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    mocks.deleteDraftEntry.mockResolvedValueOnce({ failedAttachmentFileCount: 2 });
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      items: [{ ...journalPage.items[0], status: "draft" }]
+    });
+    const user = userEvent.setup();
+    render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+
+    await user.click(screen.getByRole("button", { name: "common.delete" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "journal_book.draft_deletedjournal_book.draft_cleanup_warning"
+    );
+    expect(mocks.deleteDraftEntry).toHaveBeenCalledWith("book-business-income", "entry-12345678");
+    await waitFor(() => expect(mocks.listJournalBook).toHaveBeenCalledTimes(2));
+  });
+
+  it("surfaces draft delete and post rejections without reloading the journal", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    mocks.deleteDraftEntry.mockRejectedValueOnce(new Error("draft delete rejected"));
+    mocks.postJournalEntry.mockRejectedValueOnce(new Error("accounting period is closed"));
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      items: [{ ...journalPage.items[0], status: "draft" }]
+    });
+    const user = userEvent.setup();
+    render(<JournalBookPage bookId="book-business-income" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+
+    await user.click(screen.getByRole("button", { name: "common.delete" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Error: draft delete rejected"));
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "journal_book.draft_post" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Error: accounting period is closed"));
+    expect(mocks.deleteDraftEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.postJournalEntry).toHaveBeenCalledWith("book-business-income", "entry-12345678");
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(1);
   });
 });
