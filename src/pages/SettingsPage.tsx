@@ -66,13 +66,13 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [automaticBackupBusy, setAutomaticBackupBusy] = useState(false);
   const [importFileName, setImportFileName] = useState("");
   const [importToken, setImportToken] = useState("");
-  const [period,setPeriod]=useState<AccountingPeriod|null>(null);
+  const [loadedPeriod,setPeriod]=useState<AccountingPeriod|null>(null);
+  const period=loadedPeriod?.bookId===bookId && loadedPeriod.fiscalYear===fiscalYear ? loadedPeriod : null;
   const [periodBusy,setPeriodBusy]=useState(false);
   const [periodError,setPeriodError]=useState<string|null>(null);
   useEffect(()=>{
     let active=true;
-    setPeriod(null);setPeriodError(null);
-    getAccountingPeriod(bookId,fiscalYear).then((next)=>{if(active)setPeriod(next);}).catch((reason)=>{if(active)setPeriodError(errorText(reason));});
+    getAccountingPeriod(bookId,fiscalYear).then((next)=>{if(active){setPeriod(next);setPeriodError(null);}}).catch((reason)=>{if(active)setPeriodError(errorText(reason));});
     return ()=>{active=false;};
   },[bookId,fiscalYear]);
   async function togglePeriod() {

@@ -31,7 +31,7 @@ export function AttachmentsPage({ bookId, fiscalYear }: { bookId: string; fiscal
   const [entryQuery,setEntryQuery]=useState("");
   const [entryOffset,setEntryOffset]=useState(0);
   const [entryTotal,setEntryTotal]=useState(0);
-  const [entryLoading,setEntryLoading]=useState(true);
+  const [entryLoadedRequest,setEntryLoadedRequest]=useState("");
   const [attachmentQuery,setAttachmentQuery]=useState("");
   const [attachmentOffset,setAttachmentOffset]=useState(0);
   const [attachmentTotal,setAttachmentTotal]=useState(0);
@@ -40,27 +40,31 @@ export function AttachmentsPage({ bookId, fiscalYear }: { bookId: string; fiscal
   const [linkTitle, setLinkTitle] = useState("");
   const [externalUrl, setExternalUrl] = useState("");
   const [retentionConfirmed, setRetentionConfirmed] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [attachmentLoadedRequest,setAttachmentLoadedRequest]=useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const entryRequest=JSON.stringify([bookId,fiscalYear,entryQuery,entryOffset,reloadVersion]);
+  const attachmentRequest=JSON.stringify([bookId,fiscalYear,attachmentQuery,attachmentOffset,reloadVersion]);
+  const entryLoading=entryLoadedRequest!==entryRequest;
+  const loading=attachmentLoadedRequest!==attachmentRequest;
 
   function load() {setReloadVersion((value)=>value+1);}
   useEffect(()=>{
-    let active=true;setEntryLoading(true);
+    let active=true;
     listJournalBook(bookId,{startDate:`${fiscalYear}-01-01`,endDate:`${fiscalYear}-12-31`,query:entryQuery.trim()||undefined,limit:100,offset:entryOffset})
       .then((journal)=>{if(!active)return;setEntries(journal.items);setEntryTotal(journal.total);setEntryId((current)=>current||journal.items[0]?.id||"");setEntryLabel((current)=>current||journal.items[0]?.description||"");})
       .catch((error)=>{if(active){setEntries([]);setMessage({kind:"error",text:errorText(error)});}})
-      .finally(()=>{if(active)setEntryLoading(false);});
+      .finally(()=>{if(active)setEntryLoadedRequest(entryRequest);});
     return ()=>{active=false;};
-  },[bookId,fiscalYear,entryQuery,entryOffset,reloadVersion]);
+  },[bookId,fiscalYear,entryQuery,entryOffset,reloadVersion,entryRequest]);
   useEffect(()=>{
-    let active=true;setLoading(true);
+    let active=true;
     listAttachmentPage(bookId,{startDate:`${fiscalYear}-01-01`,endDate:`${fiscalYear}-12-31`,query:attachmentQuery.trim()||undefined,limit:100,offset:attachmentOffset})
       .then((page)=>{if(!active)return;if(attachmentOffset>0&&page.items.length===0){setAttachmentOffset(page.total>0?Math.floor((page.total-1)/100)*100:0);return;}setAttachments(page.items);setAttachmentTotal(page.total);})
       .catch((error)=>{if(active)setMessage({kind:"error",text:errorText(error)});})
-      .finally(()=>{if(active)setLoading(false);});
+      .finally(()=>{if(active)setAttachmentLoadedRequest(attachmentRequest);});
     return ()=>{active=false;};
-  },[bookId,fiscalYear,attachmentQuery,attachmentOffset,reloadVersion]);
+  },[bookId,fiscalYear,attachmentQuery,attachmentOffset,reloadVersion,attachmentRequest]);
 
   async function handleAdd(event: React.FormEvent) {
     event.preventDefault();
