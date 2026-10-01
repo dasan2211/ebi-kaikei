@@ -37,6 +37,7 @@ pub struct RestoreResult {
 enum RestorePhase {
     Prepared,
     Committed,
+    RolledBack,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +184,12 @@ pub fn restore_from_directories(
         let _ = fs::remove_dir_all(&restore_stage);
         return Err(error);
     }
+    if let Err(error) =
+        validate_backup_bundle_with_attachments(&normalized_source.path, &restore_stage)
+    {
+        let _ = fs::remove_dir_all(&restore_stage);
+        return Err(error);
+    }
     let marker = RestoreMarker {
         database_path: absolute_path(database_path)?,
         source_path: absolute_path(&source_path)?,
@@ -253,6 +260,18 @@ pub fn restore_from_directories(
 /// A prepared operation rolls back from its safety snapshot; a committed operation
 /// only retries cleanup and keeps the newly restored database.
 pub fn recover_pending_restore(connection: &mut Connection, database_path: &Path) -> AppResult<()> {
+    let result = recover_pending_restore_inner(connection, database_path);
+    if result.is_err() {
+        // Pending recovery must not permit writes that a later retry could undo.
+        let _ = connection.pragma_update(None, "query_only", true);
+    }
+    result
+}
+
+fn recover_pending_restore_inner(
+    connection: &mut Connection,
+    database_path: &Path,
+) -> AppResult<()> {
     let committed_path = committed_restore_marker_path(database_path)?;
     let prepared_path = restore_marker_path(database_path)?;
     let marker_path = if committed_path.is_file() {
@@ -268,10 +287,11 @@ pub fn recover_pending_restore(connection: &mut Connection, database_path: &Path
         })?;
     validate_restore_marker(database_path, &marker)?;
     match marker.phase {
-        RestorePhase::Committed => {
+        RestorePhase::Committed | RestorePhase::RolledBack => {
             // Preserve the committed result even if cleanup remains blocked. The
             // marker stays in place and the next startup can retry the cleanup.
             let _ = cleanup_committed_restore(database_path, &marker);
+            connection.pragma_update(None, "query_only", false)?;
             Ok(())
         }
         RestorePhase::Prepared => {
@@ -280,14 +300,19 @@ pub fn recover_pending_restore(connection: &mut Connection, database_path: &Path
                 &normalized_safety.path,
                 &backup_attachment_directory(&marker.safety_backup_path),
             )?;
+            connection.pragma_update(None, "query_only", false)?;
             connection.restore(MAIN_DB, &normalized_safety.path, None::<fn(Progress)>)?;
             connection.execute_batch(
                 "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;",
             )?;
             validate_connection(connection)?;
             rollback_attachment_exchange(&marker)?;
-            cleanup_prepared_restore(database_path, &marker)?;
-            remove_restore_marker(database_path)?;
+            let mut completed_marker = marker;
+            completed_marker.phase = RestorePhase::RolledBack;
+            write_restore_marker(database_path, &completed_marker)?;
+            // Cleanup may fail; the durable completion marker prevents repeating
+            // the database rollback after normal work resumes.
+            let _ = cleanup_committed_restore(database_path, &completed_marker);
             Ok(())
         }
     }
@@ -633,7 +658,9 @@ fn absolute_path(path: &Path) -> AppResult<PathBuf> {
 fn write_restore_marker(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
     let marker_path = match marker.phase {
         RestorePhase::Prepared => restore_marker_path(database_path)?,
-        RestorePhase::Committed => committed_restore_marker_path(database_path)?,
+        RestorePhase::Committed | RestorePhase::RolledBack => {
+            committed_restore_marker_path(database_path)?
+        }
     };
     let temporary_path =
         marker_path.with_file_name(format!(".restore-marker-{}.tmp", Uuid::new_v4().simple()));
@@ -693,7 +720,7 @@ fn validate_restore_marker(database_path: &Path, marker: &RestoreMarker) -> AppR
         || !(source_name.starts_with(BACKUP_PREFIX)
             || source_name.starts_with(AUTOMATIC_BACKUP_PREFIX)
             || source_name.starts_with(PRE_RESTORE_PREFIX))
-        || !marker.safety_backup_path.is_file()
+        || (matches!(marker.phase, RestorePhase::Prepared) && !marker.safety_backup_path.is_file())
         || !safety_name.starts_with(PRE_RESTORE_PREFIX)
         || marker.normalized_source_path.parent() != marker.source_path.parent()
         || !normalized_name.starts_with(".ebi-kaikei-restore-")
@@ -715,23 +742,16 @@ fn rollback_attachment_exchange(marker: &RestoreMarker) -> AppResult<()> {
             &marker.previous_attachments_path,
             &marker.live_attachments_path,
         )?;
-    } else if !marker.had_previous_attachments && !marker.restore_stage_path.exists() {
-        if marker.live_attachments_path.exists() {
-            fs::remove_dir_all(&marker.live_attachments_path)?;
-        }
+    } else if !marker.had_previous_attachments
+        && !marker.restore_stage_path.exists()
+        && marker.live_attachments_path.exists()
+    {
+        fs::remove_dir_all(&marker.live_attachments_path)?;
     }
     if marker.restore_stage_path.exists() {
         fs::remove_dir_all(&marker.restore_stage_path)?;
     }
     Ok(())
-}
-
-fn cleanup_prepared_restore(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
-    if marker.restore_stage_path.exists() {
-        fs::remove_dir_all(&marker.restore_stage_path)?;
-    }
-    remove_database_files(&marker.normalized_source_path)?;
-    remove_restore_marker(database_path)
 }
 
 fn cleanup_committed_restore(database_path: &Path, marker: &RestoreMarker) -> AppResult<()> {
@@ -781,6 +801,128 @@ fn remove_restore_marker(database_path: &Path) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incomplete_recovery_blocks_writes_until_completion_can_be_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let database_path = dir.path().join("db.sqlite");
+        let mut connection = open_database(&database_path).unwrap();
+        initial_setup::complete(&mut connection, "en").unwrap();
+        let backup_dir = backup_directory(&database_path).unwrap();
+        let safety =
+            create_with_prefix(&connection, &database_path, &backup_dir, PRE_RESTORE_PREFIX)
+                .unwrap();
+        let safety_path = backup_dir.join(safety.file_name);
+        let live = attachment_directory(&database_path).unwrap();
+        fs::create_dir_all(&live).unwrap();
+        let marker = RestoreMarker {
+            database_path: absolute_path(&database_path).unwrap(),
+            source_path: safety_path.clone(),
+            normalized_source_path: backup_dir.join(".ebi-kaikei-restore-blocked.tmp.sqlite"),
+            safety_backup_path: safety_path,
+            live_attachments_path: absolute_path(&live).unwrap(),
+            restore_stage_path: dir.path().join(".attachments-restore-blocked"),
+            previous_attachments_path: dir.path().join(".attachments-previous-blocked"),
+            had_previous_attachments: true,
+            phase: RestorePhase::Prepared,
+        };
+        write_restore_marker(&database_path, &marker).unwrap();
+        let blocked = committed_restore_marker_path(&database_path).unwrap();
+        fs::create_dir(&blocked).unwrap();
+        assert!(recover_pending_restore(&mut connection, &database_path).is_err());
+        assert!(connection
+            .execute(
+                "UPDATE accounts SET name='Must not save' WHERE id='account-cash'",
+                []
+            )
+            .is_err());
+        fs::remove_dir(blocked).unwrap();
+        recover_pending_restore(&mut connection, &database_path).unwrap();
+        connection
+            .execute(
+                "UPDATE accounts SET name='Recovered' WHERE id='account-cash'",
+                [],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn completed_rollback_never_reverts_later_writes_when_cleanup_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let database_path = dir.path().join("db.sqlite");
+        let mut connection = open_database(&database_path).unwrap();
+        initial_setup::complete(&mut connection, "en").unwrap();
+        let backup_dir = backup_directory(&database_path).unwrap();
+        let safety =
+            create_with_prefix(&connection, &database_path, &backup_dir, PRE_RESTORE_PREFIX)
+                .unwrap();
+        let safety_path = backup_dir.join(safety.file_name);
+        let live = attachment_directory(&database_path).unwrap();
+        fs::create_dir_all(&live).unwrap();
+        let normalized = backup_dir.join(".ebi-kaikei-restore-cleanup.tmp.sqlite");
+        fs::create_dir_all(&normalized).unwrap();
+        let marker = RestoreMarker {
+            database_path: absolute_path(&database_path).unwrap(),
+            source_path: safety_path.clone(),
+            normalized_source_path: normalized,
+            safety_backup_path: safety_path.clone(),
+            live_attachments_path: absolute_path(&live).unwrap(),
+            restore_stage_path: dir.path().join(".attachments-restore-cleanup"),
+            previous_attachments_path: dir.path().join(".attachments-previous-cleanup"),
+            had_previous_attachments: true,
+            phase: RestorePhase::Prepared,
+        };
+        write_restore_marker(&database_path, &marker).unwrap();
+        connection
+            .execute(
+                "UPDATE accounts SET name='Interrupted' WHERE id='account-cash'",
+                [],
+            )
+            .unwrap();
+        recover_pending_restore(&mut connection, &database_path).unwrap();
+        connection
+            .execute(
+                "UPDATE accounts SET name='Later write' WHERE id='account-cash'",
+                [],
+            )
+            .unwrap();
+        fs::remove_file(safety_path).unwrap();
+        recover_pending_restore(&mut connection, &database_path).unwrap();
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT name FROM accounts WHERE id='account-cash'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Later write"
+        );
+    }
+
+    #[test]
+    fn committed_cleanup_does_not_require_the_external_safety_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let database_path = dir.path().join("db.sqlite");
+        let mut connection = open_database(&database_path).unwrap();
+        initial_setup::complete(&mut connection, "en").unwrap();
+        let backup_dir = backup_directory(&database_path).unwrap();
+        fs::create_dir_all(&backup_dir).unwrap();
+        let live = attachment_directory(&database_path).unwrap();
+        let missing = backup_dir.join("ebi-kaikei-pre-restore-missing.sqlite");
+        let marker = RestoreMarker {
+            database_path: absolute_path(&database_path).unwrap(),
+            source_path: missing.clone(),
+            normalized_source_path: backup_dir.join(".ebi-kaikei-restore-missing.tmp.sqlite"),
+            safety_backup_path: missing,
+            live_attachments_path: absolute_path(&live).unwrap(),
+            restore_stage_path: dir.path().join(".attachments-restore-missing"),
+            previous_attachments_path: dir.path().join(".attachments-previous-missing"),
+            had_previous_attachments: false,
+            phase: RestorePhase::Committed,
+        };
+        write_restore_marker(&database_path, &marker).unwrap();
+        recover_pending_restore(&mut connection, &database_path).unwrap();
+    }
     use super::*;
     use crate::{
         application::initial_setup,
