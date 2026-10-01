@@ -4,7 +4,7 @@ import { ReportExportButton } from "../components/ReportExportButton";
 import { ReportPagination } from "../components/ReportPagination";
 import { useI18n } from "../i18n/context";
 import { formatYen } from "../lib/money";
-import { exportGeneralLedgerCsv, listAccounts, listGeneralLedger } from "../lib/tauri";
+import { exportGeneralLedgerCsv, listAccountsForManagement, listGeneralLedger } from "../lib/tauri";
 import type { Account } from "../types/account";
 import type { GeneralLedgerPage as GeneralLedgerPageData } from "../types/reports";
 
@@ -25,7 +25,7 @@ export function GeneralLedgerPage({ bookId, fiscalYear }: { bookId: string; fisc
 
   useEffect(() => {
     let active = true;
-    listAccounts(bookId)
+    listAccountsForManagement(bookId)
       .then((items) => {
         if (!active) return;
         setAccounts(items);

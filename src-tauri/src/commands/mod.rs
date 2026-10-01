@@ -13,7 +13,7 @@ use crate::{
     },
     database::Database,
     domain::{
-        account::Account,
+        account::{Account, SaveAccountRequest},
         book::{BookState, ConsumptionTaxStatus},
         journal_entry::{
             DraftJournalEntry, JournalCorrectionResult, SimpleExpenseRequest, SimpleSaleRequest,
@@ -792,4 +792,16 @@ pub fn delete_attachment(
         .map_err(|_| "Unable to access internal state".to_owned())?;
     attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn list_accounts_for_management(database: State<'_, Database>, book_id: String) -> Result<Vec<Account>, String> {
+    let connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    account_repository::list_for_management(&connection, &book_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn save_account(database: State<'_, Database>, book_id: String, request: SaveAccountRequest) -> Result<String, String> {
+    let mut connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    account_repository::save(&mut connection, &book_id, &request).map_err(|error| error.to_string())
 }

@@ -141,7 +141,7 @@ fn find_account(
 ) -> AppResult<ReconciliationAccount> {
     connection
         .query_row(
-            "SELECT a.id, a.code, a.name, a.account_type, a.normal_side
+            "SELECT a.id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = a.id), a.name), a.account_type, a.normal_side
              FROM accounts a
              INNER JOIN book_accounts ba ON ba.account_id = a.id
              INNER JOIN books b ON b.id = ba.book_id

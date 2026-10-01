@@ -132,6 +132,12 @@ dashboard:
   balance_amount: "{amount} yen"
 
 accounts:
+  edit: Edit
+  save: Save account
+  saved: Account saved.
+  parent: Parent account
+  no_parent: None
+  edit_note: Names and activation apply only to this book. Codes and classifications of shared or used accounts cannot be changed.
   kicker: CHART OF ACCOUNTS
   title: Chart of accounts
   subtitle: Manage the account structure used throughout the books.

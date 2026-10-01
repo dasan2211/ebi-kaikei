@@ -132,6 +132,12 @@ dashboard:
   balance_amount: "{amount}円"
 
 accounts:
+  edit: 編集
+  save: 科目を保存
+  saved: 勘定科目を保存しました。
+  parent: 親科目
+  no_parent: 指定なし
+  edit_note: 名称と使用状態はこの帳簿だけに反映されます。共通科目・使用済み科目のコードや区分は変更できません。
   kicker: CHART OF ACCOUNTS
   title: 勘定科目
   subtitle: 帳簿全体で使用する科目体系を管理します。

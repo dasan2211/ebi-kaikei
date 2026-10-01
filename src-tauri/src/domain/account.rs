@@ -27,6 +27,26 @@ pub struct Account {
     pub normal_side: NormalSide,
     pub parent_id: Option<String>,
     pub is_active: bool,
+    pub can_edit_structure: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAccountRequest {
+    pub id: Option<String>,
+    pub code: String,
+    pub name: String,
+    pub account_type: AccountType,
+    pub normal_side: NormalSide,
+    pub parent_id: Option<String>,
+    pub is_active: bool,
+}
+
+impl AccountType {
+    pub fn as_str(self) -> &'static str { match self { Self::Asset=>"asset",Self::Liability=>"liability",Self::Equity=>"equity",Self::Revenue=>"revenue",Self::Expense=>"expense" } }
+}
+impl NormalSide {
+    pub fn as_str(self) -> &'static str { match self { Self::Debit=>"debit",Self::Credit=>"credit" } }
 }
 
 impl AccountType {

@@ -177,7 +177,7 @@ pub fn create_fixed_asset(
 
 pub fn list_fixed_assets(connection: &Connection, book_id: &str) -> AppResult<Vec<FixedAsset>> {
     let mut statement = connection.prepare(
-        "SELECT fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
+        "SELECT fa.id, fa.name, fa.asset_account_id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = fa.book_id AND display_names.account_id = a.id), a.name), fa.acquisition_date,
                 fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                 fa.depreciation_method, fa.status,
                 COALESCE(SUM(CASE WHEN depreciation_entry.status = 'posted'
@@ -187,7 +187,7 @@ pub fn list_fixed_assets(connection: &Connection, book_id: &str) -> AppResult<Ve
          LEFT JOIN fixed_asset_depreciations fad ON fad.asset_id = fa.id
          LEFT JOIN journal_entries depreciation_entry ON depreciation_entry.id = fad.journal_entry_id
          WHERE fa.book_id = ?1
-         GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
+         GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = fa.book_id AND display_names.account_id = a.id), a.name), fa.acquisition_date,
                   fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                   fa.depreciation_method, fa.status
          ORDER BY fa.acquisition_date, fa.created_at, fa.id",
@@ -424,7 +424,7 @@ fn find_fixed_asset(
 ) -> AppResult<FixedAsset> {
     connection
         .query_row(
-            "SELECT fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
+            "SELECT fa.id, fa.name, fa.asset_account_id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = fa.book_id AND display_names.account_id = a.id), a.name), fa.acquisition_date,
                     fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                     fa.depreciation_method, fa.status,
                     COALESCE(SUM(CASE WHEN depreciation_entry.status = 'posted'
@@ -434,7 +434,7 @@ fn find_fixed_asset(
              LEFT JOIN fixed_asset_depreciations fad ON fad.asset_id = fa.id
              LEFT JOIN journal_entries depreciation_entry ON depreciation_entry.id = fad.journal_entry_id
              WHERE fa.book_id = ?1 AND fa.id = ?2
-             GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, a.name, fa.acquisition_date,
+             GROUP BY fa.id, fa.name, fa.asset_account_id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = fa.book_id AND display_names.account_id = a.id), a.name), fa.acquisition_date,
                       fa.acquisition_cost_minor, fa.residual_value_minor, fa.useful_life_years,
                       fa.depreciation_method, fa.status",
             params![book_id, asset_id],

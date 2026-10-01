@@ -9,4 +9,7 @@ export type Account = {
   normalSide: NormalSide;
   parentId?: string | null;
   isActive: boolean;
+  canEditStructure?: boolean;
 };
+
+export type SaveAccountRequest = Omit<Account, "id"> & { id?: string | null };

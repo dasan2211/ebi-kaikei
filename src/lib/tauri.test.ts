@@ -21,6 +21,8 @@ import {
   getTrialBalance,
   getSetupStatus,
   listAccounts,
+  listAccountsForManagement,
+  saveAccount,
   listAutomaticBackups,
   listAttachments,
   listBackups,
@@ -57,6 +59,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 describe("Tauri command adapters", () => {
   beforeEach(() => vi.mocked(invoke).mockReset());
+
+  it("calls book-local account management commands", async () => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    await listAccountsForManagement("book-1");
+    expect(invoke).toHaveBeenCalledWith("list_accounts_for_management", { bookId: "book-1" });
+    const request = { code: "9900", name: "Supplies", accountType: "expense" as const, normalSide: "debit" as const, isActive: true };
+    await saveAccount("book-1", request);
+    expect(invoke).toHaveBeenCalledWith("save_account", { bookId: "book-1", request });
+  });
 
   it("用途別の勘定科目コマンドを呼び出す", async () => {
     vi.mocked(invoke).mockResolvedValue([]);

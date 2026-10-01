@@ -32,6 +32,7 @@ vi.mock("../lib/tauri", () => ({
   exportTrialBalanceCsv: mocks.exportTrialBalanceCsv,
   getTrialBalance: mocks.getTrialBalance,
   listAccounts: mocks.listAccounts,
+  listAccountsForManagement: mocks.listAccounts,
   listGeneralLedger: mocks.listGeneralLedger,
   listJournalBook: mocks.listJournalBook,
   reviseJournalEntry: mocks.reviseJournalEntry,

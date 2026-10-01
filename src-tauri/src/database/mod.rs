@@ -7,7 +7,7 @@ use std::{
 mod legacy;
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
-pub const LATEST_SCHEMA_VERSION: i64 = 15;
+pub const LATEST_SCHEMA_VERSION: i64 = 16;
 
 pub struct Database {
     pub connection: Mutex<Connection>,
@@ -43,6 +43,10 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
     if version < 15 {
         apply_migration(&mut connection, include_str!("migrations/0015_auxiliary_history.sql"))?;
     }
+    if version < 16 {
+        apply_migration(&mut connection, include_str!("migrations/0016_account_names.sql"))?;
+    }
+    crate::application::initial_setup::ensure_missing_accounts(&connection)?;
     Ok(connection)
 }
 

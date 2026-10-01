@@ -81,6 +81,8 @@ vi.mock("./lib/tauri", () => ({
   listBackups: mocks.listBackups,
   listBooks: mocks.listBooks,
   listAccounts: mocks.listAccounts,
+  listAccountsForManagement: mocks.listAccounts,
+  saveAccount: vi.fn(),
   listAttachments: mocks.listAttachments,
   listFixedAssets: mocks.listFixedAssets,
   listGeneralLedger: mocks.listGeneralLedger,

@@ -73,7 +73,7 @@ pub fn create(connection: &mut Connection, name: &str) -> AppResult<BookState> {
     )?;
     transaction.execute(
         "INSERT INTO book_accounts (book_id, account_id, is_active, created_at)
-         SELECT ?1, id, 1, CURRENT_TIMESTAMP FROM accounts WHERE is_active = 1",
+         SELECT ?1, id, 1, CURRENT_TIMESTAMP FROM accounts WHERE is_active = 1 AND id LIKE 'account-%'",
         [&book_id],
     )?;
     transaction.execute(

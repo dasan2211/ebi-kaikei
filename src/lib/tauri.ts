@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Account } from "../types/account";
+import type { Account, SaveAccountRequest } from "../types/account";
 import type { BookState, ConsumptionTaxStatus } from "../types/book";
 import type { DraftJournalEntry, JournalCorrectionResult, JournalTemplate, SaveJournalTemplateRequest, SimpleExpenseRequest, SimpleSaleRequest, SimpleSettlementRequest } from "../types/journal";
 import type { Attachment, CreateFixedAssetRequest, DepreciationResult, FixedAsset, InventoryAdjustmentRequest, InventoryCount, TaxCode, TaxSummary } from "../types/phase4";
@@ -276,4 +276,12 @@ export function openEvidenceLink(bookId: string, attachmentId: string): Promise<
 
 export function deleteAttachment(bookId: string, attachmentId: string): Promise<void> {
   return invoke<void>("delete_attachment", { bookId, attachmentId });
+}
+
+export function listAccountsForManagement(bookId: string): Promise<Account[]> {
+  return invoke<Account[]>("list_accounts_for_management", { bookId });
+}
+
+export function saveAccount(bookId: string, request: SaveAccountRequest): Promise<string> {
+  return invoke<string>("save_account", { bookId, request });
 }

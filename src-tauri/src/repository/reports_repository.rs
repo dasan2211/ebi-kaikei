@@ -31,7 +31,7 @@ const JOURNAL_SEARCH_WHERE: &str = "
             INNER JOIN accounts search_account ON search_account.id = search_line.account_id
             WHERE search_line.entry_id = je.id
               AND (search_account.code LIKE ?5 ESCAPE '\\'
-                OR search_account.name LIKE ?5 ESCAPE '\\'
+                OR COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = search_account.id), search_account.name) LIKE ?5 ESCAPE '\\'
                 OR COALESCE(search_line.memo, '') LIKE ?5 ESCAPE '\\')
         ))";
 
@@ -44,13 +44,13 @@ const LEDGER_SEARCH_WHERE: &str = "
             INNER JOIN accounts search_account ON search_account.id = search_line.account_id
             WHERE search_line.entry_id = je.id
               AND (search_account.code LIKE ?6 ESCAPE '\\'
-                OR search_account.name LIKE ?6 ESCAPE '\\'
+                OR COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = search_account.id), search_account.name) LIKE ?6 ESCAPE '\\'
                 OR COALESCE(search_line.memo, '') LIKE ?6 ESCAPE '\\')
         ))";
 
 const TRIAL_BALANCE_CTE: &str = "
     WITH account_totals AS (
-        SELECT a.id AS account_id, a.code AS account_code, a.name AS account_name,
+        SELECT a.id AS account_id, a.code AS account_code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = a.id), a.name) AS account_name,
                a.account_type,
                COALESCE(SUM(CASE
                    WHEN ?2 IS NOT NULL AND je.transaction_date < ?2
@@ -76,7 +76,7 @@ const TRIAL_BALANCE_CTE: &str = "
                 OR (?4 IN ('draft', 'reversed') AND je.status = ?4)
             )
         WHERE ba.book_id = ?1
-        GROUP BY a.id, a.code, a.name, a.account_type
+        GROUP BY a.id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = a.id), a.name), a.account_type
     ), trial_rows AS (
         SELECT account_id, account_code, account_name, account_type,
                MAX(opening_signed, 0) AS opening_debit,
@@ -166,7 +166,7 @@ pub fn list_journal_book(
             LIMIT ?6 OFFSET ?7
         )
         SELECT se.id, se.transaction_date, se.description, se.status, se.source_type,
-               jl.id, jl.line_number, jl.account_id, a.code, a.name,
+               jl.id, jl.line_number, jl.account_id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = a.id), a.name),
                jl.side, jl.amount_minor, jl.memo, jl.tax_code_id
         FROM selected_entries se
         INNER JOIN journal_lines jl ON jl.entry_id = se.id
@@ -346,7 +346,7 @@ pub fn list_general_ledger(
               INNER JOIN accounts search_account ON search_account.id = search_line.account_id
               WHERE search_line.entry_id = balanced_lines.entry_id
                 AND (search_account.code LIKE ?6 ESCAPE '\\'
-                  OR search_account.name LIKE ?6 ESCAPE '\\'
+                  OR COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = search_account.id), search_account.name) LIKE ?6 ESCAPE '\\'
                   OR COALESCE(search_line.memo, '') LIKE ?6 ESCAPE '\\')
           ))
         ORDER BY transaction_date, created_at, entry_id, line_number, line_id
@@ -540,7 +540,7 @@ fn find_ledger_account(
 ) -> AppResult<LedgerAccount> {
     connection
         .query_row(
-            "SELECT a.id, a.code, a.name, a.normal_side
+            "SELECT a.id, a.code, COALESCE((SELECT display_names.name_override FROM book_accounts display_names WHERE display_names.book_id = ?1 AND display_names.account_id = a.id), a.name), a.normal_side
              FROM accounts a
              INNER JOIN book_accounts ba ON ba.account_id = a.id
              WHERE ba.book_id = ?1 AND a.id = ?2",

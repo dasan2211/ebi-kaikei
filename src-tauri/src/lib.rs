@@ -30,6 +30,8 @@ pub fn run() {
             commands::set_active_book,
             commands::set_book_consumption_tax_status,
             commands::list_accounts,
+            commands::list_accounts_for_management,
+            commands::save_account,
             commands::save_draft_entry,
             commands::save_simple_expense_draft,
             commands::save_simple_sale_draft,
