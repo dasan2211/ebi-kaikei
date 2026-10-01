@@ -40,942 +40,1242 @@ use crate::{
 };
 use tauri::{AppHandle, Manager, State};
 
-#[tauri::command]
-pub fn get_accounting_period(database:State<'_,Database>,book_id:String,fiscal_year:i32)->Result<crate::domain::period::AccountingPeriod,String> {
-    let connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
-    crate::repository::period_repository::get_period(&connection,&book_id,fiscal_year).map_err(|e|e.to_string())
-}
-#[tauri::command]
-pub fn set_accounting_period(database:State<'_,Database>,book_id:String,fiscal_year:i32,is_closed:bool)->Result<crate::domain::period::AccountingPeriod,String> {
-    let mut connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
-    crate::repository::period_repository::set_closed(&mut connection,&book_id,fiscal_year,is_closed).map_err(|e|e.to_string())
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| format!("Background task failed: {error:?}"))?
 }
 
 #[tauri::command]
-pub fn list_attachment_page(
+pub async fn get_accounting_period(
+    database: State<'_, Database>,
+    book_id: String,
+    fiscal_year: i32,
+) -> Result<crate::domain::period::AccountingPeriod, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        crate::repository::period_repository::get_period(&connection, &book_id, fiscal_year)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn set_accounting_period(
+    database: State<'_, Database>,
+    book_id: String,
+    fiscal_year: i32,
+    is_closed: bool,
+) -> Result<crate::domain::period::AccountingPeriod, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        crate::repository::period_repository::set_closed(
+            &mut connection,
+            &book_id,
+            fiscal_year,
+            is_closed,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_attachment_page(
     database: State<'_, Database>,
     book_id: String,
     request: ReportPageRequest,
 ) -> Result<crate::repository::evidence_repository::EvidencePage, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access database".to_owned())?;
-    crate::repository::evidence_repository::list_page(&connection, &book_id, &request)
-        .map_err(|e| e.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        crate::repository::evidence_repository::list_page(&connection, &book_id, &request)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn select_journal_csv(
+pub async fn select_journal_csv(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Option<crate::application::native_files::CsvSelection>, String> {
-    *database
-        .csv_selection
-        .lock()
-        .map_err(|_| "Unable to select CSV".to_owned())? = None;
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("CSV", &["csv"])
-        .pick_file()
-    else {
-        return Ok(None);
-    };
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access database".to_owned())?;
-    let (selection, preview) =
-        crate::application::native_files::prepare_csv(&connection, &book_id, &path)
-            .map_err(|e| e.to_string())?;
-    drop(connection);
-    *database
-        .csv_selection
-        .lock()
-        .map_err(|_| "Unable to select CSV".to_owned())? = Some(selection);
-    Ok(Some(preview))
+    let database = database.inner().clone();
+    run_blocking(move || {
+        *database
+            .csv_selection
+            .lock()
+            .map_err(|_| "Unable to select CSV".to_owned())? = None;
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CSV", &["csv"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        let (selection, preview) =
+            crate::application::native_files::prepare_csv(&connection, &book_id, &path)
+                .map_err(|e| e.to_string())?;
+        drop(connection);
+        *database
+            .csv_selection
+            .lock()
+            .map_err(|_| "Unable to select CSV".to_owned())? = Some(selection);
+        Ok(Some(preview))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_selected_journal_csv(
+pub async fn import_selected_journal_csv(
     database: State<'_, Database>,
     book_id: String,
     token: String,
 ) -> Result<CsvImportResult, String> {
-    let selection = database
-        .csv_selection
-        .lock()
-        .map_err(|_| "Unable to access selected CSV".to_owned())?
-        .clone()
-        .ok_or_else(|| "Select a CSV first".to_owned())?;
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access database".to_owned())?;
-    let result = crate::application::native_files::import_selected_csv(
-        &mut connection,
-        &book_id,
-        &token,
-        &selection,
-    )
-    .map_err(|e| e.to_string())?;
-    drop(connection);
-    let mut current = database
-        .csv_selection
-        .lock()
-        .map_err(|_| "Unable to access selected CSV".to_owned())?;
-    if current.as_ref().is_some_and(|s| s.token == token) {
-        *current = None;
-    }
-    Ok(result)
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let selection = database
+            .csv_selection
+            .lock()
+            .map_err(|_| "Unable to access selected CSV".to_owned())?
+            .clone()
+            .ok_or_else(|| "Select a CSV first".to_owned())?;
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        let result = crate::application::native_files::import_selected_csv(
+            &mut connection,
+            &book_id,
+            &token,
+            &selection,
+        )
+        .map_err(|e| e.to_string())?;
+        drop(connection);
+        let mut current = database
+            .csv_selection
+            .lock()
+            .map_err(|_| "Unable to access selected CSV".to_owned())?;
+        if current.as_ref().is_some_and(|s| s.token == token) {
+            *current = None;
+        }
+        Ok(result)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn select_attachment_file(
+pub async fn select_attachment_file(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
 ) -> Result<Option<Attachment>, String> {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Evidence", &["pdf", "png", "jpg", "jpeg", "webp"])
-        .pick_file()
-    else {
-        return Ok(None);
-    };
-    let bytes = crate::application::native_files::read_limited(&path, 20 * 1024 * 1024)
-        .map_err(|e| e.to_string())?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access database".to_owned())?;
-    attachments::add(
-        &connection,
-        &database.path,
-        &book_id,
-        &entry_id,
-        &name,
-        &bytes,
-    )
-    .map(Some)
-    .map_err(|e| e.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Evidence", &["pdf", "png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let bytes = crate::application::native_files::read_limited(&path, 20 * 1024 * 1024)
+            .map_err(|e| e.to_string())?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access database".to_owned())?;
+        attachments::add(
+            &connection,
+            &database.path,
+            &book_id,
+            &entry_id,
+            &name,
+            &bytes,
+        )
+        .map(Some)
+        .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_draft_entry(
+pub async fn get_draft_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
 ) -> Result<DraftJournalEntry, String> {
-    let db = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::get_draft(&db, &book_id, &entry_id).map_err(|e| e.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let db = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::get_draft(&db, &book_id, &entry_id).map_err(|e| e.to_string())
+    })
+    .await
 }
 #[tauri::command]
-pub fn update_draft_entry(
+pub async fn update_draft_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
     request: DraftJournalEntry,
 ) -> Result<String, String> {
-    let mut db = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::update_draft(&mut db, &book_id, &entry_id, &request)
-        .map_err(|e| e.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut db = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::update_draft(&mut db, &book_id, &entry_id, &request)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 #[tauri::command]
-pub fn delete_draft_entry(
+pub async fn delete_draft_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
 ) -> Result<JournalDeletionResult, String> {
-    let mut db = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_cleanup::delete_draft(&mut db, &database.path, &book_id, &entry_id)
-        .map_err(|e| e.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut db = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_cleanup::delete_draft(&mut db, &database.path, &book_id, &entry_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_setup_status(database: State<'_, Database>) -> Result<SetupStatus, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    initial_setup::status(&connection).map_err(|error| error.to_string())
+pub async fn get_setup_status(database: State<'_, Database>) -> Result<SetupStatus, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        initial_setup::status(&connection).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn complete_initial_setup(
+pub async fn complete_initial_setup(
     database: State<'_, Database>,
     locale: String,
 ) -> Result<SetupStatus, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    initial_setup::complete(&mut connection, &locale).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        initial_setup::complete(&mut connection, &locale).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_books(database: State<'_, Database>) -> Result<BookState, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    book_repository::state(&connection).map_err(|error| error.to_string())
+pub async fn list_books(database: State<'_, Database>) -> Result<BookState, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        book_repository::state(&connection).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_active_book(
+pub async fn set_active_book(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<BookState, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    book_repository::set_active(&connection, &book_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        book_repository::set_active(&connection, &book_id).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn create_book(database: State<'_, Database>, name: String) -> Result<BookState, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    book_repository::create(&mut connection, &name).map_err(|error| error.to_string())
+pub async fn create_book(database: State<'_, Database>, name: String) -> Result<BookState, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        book_repository::create(&mut connection, &name).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_book(database: State<'_, Database>, book_id: String) -> Result<BookState, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    book_repository::delete(&mut connection, &book_id).map_err(|error| error.to_string())
+pub async fn delete_book(
+    database: State<'_, Database>,
+    book_id: String,
+) -> Result<BookState, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        book_repository::delete(&mut connection, &book_id).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_journal_entries(
+pub async fn delete_journal_entries(
     database: State<'_, Database>,
     book_id: String,
     scope: JournalDeletionScope,
     reference_date: String,
     fiscal_year: i32,
 ) -> Result<JournalDeletionResult, String> {
-    let reference_date = chrono::NaiveDate::parse_from_str(&reference_date, "%Y-%m-%d")
-        .map_err(|_| "基準日が正しくありません".to_owned())?;
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_cleanup::delete(
-        &mut connection,
-        &database.path,
-        &book_id,
-        scope,
-        reference_date,
-        fiscal_year,
-    )
-    .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let reference_date = chrono::NaiveDate::parse_from_str(&reference_date, "%Y-%m-%d")
+            .map_err(|_| "基準日が正しくありません".to_owned())?;
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_cleanup::delete(
+            &mut connection,
+            &database.path,
+            &book_id,
+            scope,
+            reference_date,
+            fiscal_year,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_book_consumption_tax_status(
+pub async fn set_book_consumption_tax_status(
     database: State<'_, Database>,
     book_id: String,
     consumption_tax_status: ConsumptionTaxStatus,
 ) -> Result<BookState, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    book_repository::set_consumption_tax_status(&connection, &book_id, consumption_tax_status)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        book_repository::set_consumption_tax_status(&connection, &book_id, consumption_tax_status)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_accounts(
+pub async fn list_accounts(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<Account>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::list_active(&connection, &book_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        account_repository::list_active(&connection, &book_id).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_draft_entry(
+pub async fn save_draft_entry(
     database: State<'_, Database>,
     book_id: String,
     request: DraftJournalEntry,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::save_draft(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::save_draft(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_accounts_for_management(
+pub async fn list_accounts_for_management(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<Account>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::list_for_management(&connection, &book_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        account_repository::list_for_management(&connection, &book_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_account(
+pub async fn save_account(
     database: State<'_, Database>,
     book_id: String,
     request: SaveAccountRequest,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::save(&mut connection, &book_id, &request).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        account_repository::save(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_simple_expense_draft(
+pub async fn save_simple_expense_draft(
     database: State<'_, Database>,
     book_id: String,
     request: SimpleExpenseRequest,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::save_simple_expense_draft(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::save_simple_expense_draft(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_simple_sale_draft(
+pub async fn save_simple_sale_draft(
     database: State<'_, Database>,
     book_id: String,
     request: SimpleSaleRequest,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::save_simple_sale_draft(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::save_simple_sale_draft(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_simple_settlement_draft(
+pub async fn save_simple_settlement_draft(
     database: State<'_, Database>,
     book_id: String,
     request: SimpleSettlementRequest,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    journal_repository::save_simple_settlement_draft(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        journal_repository::save_simple_settlement_draft(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_journal_templates(
+pub async fn list_journal_templates(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<JournalTemplate>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_template_repository::list(&connection, &book_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_template_repository::list(&connection, &book_id).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_journal_template(
+pub async fn save_journal_template(
     database: State<'_, Database>,
     book_id: String,
     request: SaveJournalTemplateRequest,
 ) -> Result<String, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_template_repository::save(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_template_repository::save(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_journal_template(
+pub async fn delete_journal_template(
     database: State<'_, Database>,
     book_id: String,
     template_id: String,
 ) -> Result<(), String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_template_repository::delete(&connection, &book_id, &template_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_template_repository::delete(&connection, &book_id, &template_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn post_journal_entry(
+pub async fn post_journal_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
 ) -> Result<(), String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_repository::post_entry(&mut connection, &book_id, &entry_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_repository::post_entry(&mut connection, &book_id, &entry_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reverse_journal_entry(
+pub async fn reverse_journal_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
     locale: String,
 ) -> Result<JournalCorrectionResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_repository::reverse_entry(&mut connection, &book_id, &entry_id, &locale)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_repository::reverse_entry(&mut connection, &book_id, &entry_id, &locale)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn revise_journal_entry(
+pub async fn revise_journal_entry(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
     locale: String,
     request: DraftJournalEntry,
 ) -> Result<JournalCorrectionResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    journal_repository::revise_entry(&mut connection, &book_id, &entry_id, &locale, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        journal_repository::revise_entry(&mut connection, &book_id, &entry_id, &locale, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_dashboard_summary(
+pub async fn get_dashboard_summary(
     database: State<'_, Database>,
     book_id: String,
     start_date: String,
     end_date: String,
 ) -> Result<DashboardSummary, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reports_repository::get_dashboard_summary(&connection, &book_id, &start_date, &end_date)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reports_repository::get_dashboard_summary(&connection, &book_id, &start_date, &end_date)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_journal_book(
+pub async fn list_journal_book(
     database: State<'_, Database>,
     book_id: String,
     request: ReportPageRequest,
 ) -> Result<JournalBookPage, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reports_repository::list_journal_book(&connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reports_repository::list_journal_book(&connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_general_ledger(
+pub async fn list_general_ledger(
     database: State<'_, Database>,
     book_id: String,
     request: GeneralLedgerRequest,
 ) -> Result<GeneralLedgerPage, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reports_repository::list_general_ledger(&connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reports_repository::list_general_ledger(&connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_trial_balance(
+pub async fn get_trial_balance(
     database: State<'_, Database>,
     book_id: String,
     request: ReportPageRequest,
 ) -> Result<TrialBalance, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reports_repository::get_trial_balance(&connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reports_repository::get_trial_balance(&connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_account_reconciliation(
+pub async fn get_account_reconciliation(
     database: State<'_, Database>,
     book_id: String,
     request: BalanceReconciliationRequest,
 ) -> Result<BalanceReconciliation, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reconciliation_repository::get_account_reconciliation(&connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reconciliation_repository::get_account_reconciliation(&connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn post_balance_adjustment(
+pub async fn post_balance_adjustment(
     database: State<'_, Database>,
     book_id: String,
     request: BalanceAdjustmentRequest,
 ) -> Result<BalanceAdjustmentResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    reconciliation_repository::post_balance_adjustment(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+        reconciliation_repository::post_balance_adjustment(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn export_journal_book_csv(
+pub async fn export_journal_book_csv(
     app: AppHandle,
     database: State<'_, Database>,
     book_id: String,
     request: ReportPageRequest,
 ) -> Result<ExportedFile, String> {
-    let document = {
-        let connection = database
-            .connection
-            .lock()
-            .map_err(|_| "Unable to access internal state".to_owned())?;
-        csv_export::journal_book(&connection, &book_id, &request)
-            .map_err(|error| error.to_string())?
-    };
-    let directory = app
-        .path()
-        .download_dir()
-        .map_err(|error| error.to_string())?;
-    csv_export::write_to_directory(&directory, "journal", document)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let document = {
+            let connection = database
+                .connection
+                .lock()
+                .map_err(|_| "Unable to access internal state".to_owned())?;
+            csv_export::journal_book(&connection, &book_id, &request)
+                .map_err(|error| error.to_string())?
+        };
+        let directory = app
+            .path()
+            .download_dir()
+            .map_err(|error| error.to_string())?;
+        csv_export::write_to_directory(&directory, "journal", document)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn export_general_ledger_csv(
+pub async fn export_general_ledger_csv(
     app: AppHandle,
     database: State<'_, Database>,
     book_id: String,
     request: GeneralLedgerRequest,
 ) -> Result<ExportedFile, String> {
-    let document = {
-        let connection = database
-            .connection
-            .lock()
-            .map_err(|_| "Unable to access internal state".to_owned())?;
-        csv_export::general_ledger(&connection, &book_id, &request)
-            .map_err(|error| error.to_string())?
-    };
-    let directory = app
-        .path()
-        .download_dir()
-        .map_err(|error| error.to_string())?;
-    csv_export::write_to_directory(&directory, "general-ledger", document)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let document = {
+            let connection = database
+                .connection
+                .lock()
+                .map_err(|_| "Unable to access internal state".to_owned())?;
+            csv_export::general_ledger(&connection, &book_id, &request)
+                .map_err(|error| error.to_string())?
+        };
+        let directory = app
+            .path()
+            .download_dir()
+            .map_err(|error| error.to_string())?;
+        csv_export::write_to_directory(&directory, "general-ledger", document)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn export_trial_balance_csv(
+pub async fn export_trial_balance_csv(
     app: AppHandle,
     database: State<'_, Database>,
     book_id: String,
     request: ReportPageRequest,
 ) -> Result<ExportedFile, String> {
-    let document = {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let document = {
+            let connection = database
+                .connection
+                .lock()
+                .map_err(|_| "Unable to access internal state".to_owned())?;
+            csv_export::trial_balance(&connection, &book_id, &request)
+                .map_err(|error| error.to_string())?
+        };
+        let directory = app
+            .path()
+            .download_dir()
+            .map_err(|error| error.to_string())?;
+        csv_export::write_to_directory(&directory, "trial-balance", document)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_database_info(database: State<'_, Database>) -> Result<DatabaseInfo, String> {
+    let database = database.inner().clone();
+    run_blocking(move || storage::database_info(&database.path).map_err(|error| error.to_string()))
+        .await
+}
+
+#[tauri::command]
+pub async fn reveal_database_file(database: State<'_, Database>) -> Result<(), String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        storage::reveal_database_file(&database.path).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_backups(database: State<'_, Database>) -> Result<Vec<BackupFile>, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
         let connection = database
             .connection
             .lock()
             .map_err(|_| "Unable to access internal state".to_owned())?;
-        csv_export::trial_balance(&connection, &book_id, &request)
-            .map_err(|error| error.to_string())?
-    };
-    let directory = app
-        .path()
-        .download_dir()
-        .map_err(|error| error.to_string())?;
-    csv_export::write_to_directory(&directory, "trial-balance", document)
-        .map_err(|error| error.to_string())
+        let settings = automatic_backup::settings(&connection, &database.path)
+            .map_err(|error| error.to_string())?;
+        let root = std::path::Path::new(&settings.destination_directory);
+        let mut snapshots = backup::list_snapshots_in_directory(&backup::snapshot_directory(root))
+            .map_err(|error| error.to_string())?;
+        // Keep snapshots created before the automatic/manual split visible.
+        snapshots
+            .extend(backup::list_snapshots_in_directory(root).map_err(|error| error.to_string())?);
+        snapshots.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        Ok(snapshots)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_database_info(database: State<'_, Database>) -> Result<DatabaseInfo, String> {
-    storage::database_info(&database.path).map_err(|error| error.to_string())
+pub async fn list_automatic_backups(
+    database: State<'_, Database>,
+) -> Result<Vec<BackupFile>, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        let settings = automatic_backup::settings(&connection, &database.path)
+            .map_err(|error| error.to_string())?;
+        let directory =
+            backup::automatic_directory(std::path::Path::new(&settings.destination_directory));
+        backup::list_automatic_in_directory(&directory).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reveal_database_file(database: State<'_, Database>) -> Result<(), String> {
-    storage::reveal_database_file(&database.path).map_err(|error| error.to_string())
+pub async fn create_backup(database: State<'_, Database>) -> Result<BackupFile, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        let settings = automatic_backup::settings(&connection, &database.path)
+            .map_err(|error| error.to_string())?;
+        let directory =
+            backup::snapshot_directory(std::path::Path::new(&settings.destination_directory));
+        backup::create_in_directory(&connection, &database.path, &directory)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_backups(database: State<'_, Database>) -> Result<Vec<BackupFile>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    let settings = automatic_backup::settings(&connection, &database.path)
-        .map_err(|error| error.to_string())?;
-    let root = std::path::Path::new(&settings.destination_directory);
-    let mut snapshots = backup::list_snapshots_in_directory(&backup::snapshot_directory(root))
-        .map_err(|error| error.to_string())?;
-    // Keep snapshots created before the automatic/manual split visible.
-    snapshots.extend(backup::list_snapshots_in_directory(root).map_err(|error| error.to_string())?);
-    snapshots.sort_by(|left, right| right.created_at.cmp(&left.created_at));
-    Ok(snapshots)
-}
-
-#[tauri::command]
-pub fn list_automatic_backups(database: State<'_, Database>) -> Result<Vec<BackupFile>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    let settings = automatic_backup::settings(&connection, &database.path)
-        .map_err(|error| error.to_string())?;
-    let directory =
-        backup::automatic_directory(std::path::Path::new(&settings.destination_directory));
-    backup::list_automatic_in_directory(&directory).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn create_backup(database: State<'_, Database>) -> Result<BackupFile, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    let settings = automatic_backup::settings(&connection, &database.path)
-        .map_err(|error| error.to_string())?;
-    let directory =
-        backup::snapshot_directory(std::path::Path::new(&settings.destination_directory));
-    backup::create_in_directory(&connection, &database.path, &directory)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn restore_backup(
+pub async fn restore_backup(
     database: State<'_, Database>,
     file_name: String,
 ) -> Result<RestoreResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    let settings = automatic_backup::settings(&connection, &database.path)
-        .map_err(|error| error.to_string())?;
-    let root = std::path::Path::new(&settings.destination_directory);
-    let snapshots = backup::snapshot_directory(root);
-    let automatic = backup::automatic_directory(root);
-    let source_directory = if backup::is_automatic_file_name(&file_name) {
-        &automatic
-    } else if snapshots.join(&file_name).is_file() {
-        &snapshots
-    } else {
-        root
-    };
-    backup::restore_from_directories(
-        &mut connection,
-        &database.path,
-        source_directory,
-        &snapshots,
-        &file_name,
-    )
-    .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        let settings = automatic_backup::settings(&connection, &database.path)
+            .map_err(|error| error.to_string())?;
+        let root = std::path::Path::new(&settings.destination_directory);
+        let snapshots = backup::snapshot_directory(root);
+        let automatic = backup::automatic_directory(root);
+        let source_directory = if backup::is_automatic_file_name(&file_name) {
+            &automatic
+        } else if snapshots.join(&file_name).is_file() {
+            &snapshots
+        } else {
+            root
+        };
+        backup::restore_from_directories(
+            &mut connection,
+            &database.path,
+            source_directory,
+            &snapshots,
+            &file_name,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_automatic_backup_settings(
+pub async fn get_automatic_backup_settings(
     database: State<'_, Database>,
 ) -> Result<AutomaticBackupSettings, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    automatic_backup::settings(&connection, &database.path).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        automatic_backup::settings(&connection, &database.path).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_automatic_backup_settings(
+pub async fn save_automatic_backup_settings(
     database: State<'_, Database>,
     settings: AutomaticBackupSettingsInput,
 ) -> Result<AutomaticBackupSettings, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    automatic_backup::save_settings(&connection, &database.path, &settings)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        automatic_backup::save_settings(&connection, &database.path, &settings)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn run_automatic_backup(
+pub async fn run_automatic_backup(
     database: State<'_, Database>,
 ) -> Result<AutomaticBackupRunResult, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    automatic_backup::run_if_due_at(&connection, &database.path, chrono::Utc::now())
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        automatic_backup::run_if_due_at(&connection, &database.path, chrono::Utc::now())
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn select_backup_directory(initial_directory: Option<String>) -> Option<String> {
-    let mut dialog = rfd::FileDialog::new();
-    if let Some(path) = initial_directory.filter(|path| std::path::Path::new(path).is_dir()) {
-        dialog = dialog.set_directory(path);
-    }
-    dialog
-        .pick_folder()
-        .map(|path| path.to_string_lossy().into_owned())
+pub async fn select_backup_directory(
+    initial_directory: Option<String>,
+) -> Result<Option<String>, String> {
+    run_blocking(move || {
+        Ok({
+            let mut dialog = rfd::FileDialog::new();
+            if let Some(path) = initial_directory.filter(|path| std::path::Path::new(path).is_dir())
+            {
+                dialog = dialog.set_directory(path);
+            }
+            dialog
+                .pick_folder()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn preview_journal_csv(
+pub async fn preview_journal_csv(
     database: State<'_, Database>,
     book_id: String,
     csv_content: String,
 ) -> Result<CsvImportPreview, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    csv_import::preview(&connection, &book_id, &csv_content).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        csv_import::preview(&connection, &book_id, &csv_content).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_journal_csv(
+pub async fn import_journal_csv(
     database: State<'_, Database>,
     book_id: String,
     csv_content: String,
 ) -> Result<CsvImportResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    csv_import::import(&mut connection, &book_id, &csv_content).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        csv_import::import(&mut connection, &book_id, &csv_content)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_tax_codes(
+pub async fn list_tax_codes(
     database: State<'_, Database>,
     date: String,
     locale: String,
 ) -> Result<Vec<TaxCode>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::list_tax_codes(&connection, &date, &locale)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::list_tax_codes(&connection, &date, &locale)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_tax_summary(
+pub async fn get_tax_summary(
     database: State<'_, Database>,
     book_id: String,
     start_date: String,
     end_date: String,
     locale: String,
 ) -> Result<TaxSummary, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::tax_summary(&connection, &book_id, &start_date, &end_date, &locale)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::tax_summary(&connection, &book_id, &start_date, &end_date, &locale)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_fixed_assets(
+pub async fn list_fixed_assets(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<FixedAsset>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::list_fixed_assets(&connection, &book_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::list_fixed_assets(&connection, &book_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn create_fixed_asset(
+pub async fn create_fixed_asset(
     database: State<'_, Database>,
     book_id: String,
     request: CreateFixedAssetRequest,
 ) -> Result<FixedAsset, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::create_fixed_asset(&connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::create_fixed_asset(&connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn post_fixed_asset_depreciation(
+pub async fn post_fixed_asset_depreciation(
     database: State<'_, Database>,
     book_id: String,
     asset_id: String,
     fiscal_year: i64,
 ) -> Result<DepreciationResult, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::post_depreciation(&mut connection, &book_id, &asset_id, fiscal_year)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::post_depreciation(&mut connection, &book_id, &asset_id, fiscal_year)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_inventory_counts(
+pub async fn list_inventory_counts(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<InventoryCount>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::list_inventory_counts(&connection, &book_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::list_inventory_counts(&connection, &book_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn post_inventory_adjustment(
+pub async fn post_inventory_adjustment(
     database: State<'_, Database>,
     book_id: String,
     request: InventoryAdjustmentRequest,
 ) -> Result<InventoryCount, String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    phase4_repository::post_inventory_adjustment(&mut connection, &book_id, &request)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        phase4_repository::post_inventory_adjustment(&mut connection, &book_id, &request)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_attachments(
+pub async fn list_attachments(
     database: State<'_, Database>,
     book_id: String,
 ) -> Result<Vec<Attachment>, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::list(&connection, &book_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::list(&connection, &book_id).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn add_attachment(
+pub async fn add_attachment(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
     original_name: String,
     data: Vec<u8>,
 ) -> Result<Attachment, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::add(
-        &connection,
-        &database.path,
-        &book_id,
-        &entry_id,
-        &original_name,
-        &data,
-    )
-    .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::add(
+            &connection,
+            &database.path,
+            &book_id,
+            &entry_id,
+            &original_name,
+            &data,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn add_evidence_link(
+pub async fn add_evidence_link(
     database: State<'_, Database>,
     book_id: String,
     entry_id: String,
     title: String,
     external_url: String,
 ) -> Result<Attachment, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::add_link(&connection, &book_id, &entry_id, &title, &external_url)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::add_link(&connection, &book_id, &entry_id, &title, &external_url)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn open_evidence_link(
+pub async fn open_evidence_link(
     database: State<'_, Database>,
     book_id: String,
     attachment_id: String,
 ) -> Result<(), String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::open_link(&connection, &book_id, &attachment_id).map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::open_link(&connection, &book_id, &attachment_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reveal_attachment(
+pub async fn reveal_attachment(
     database: State<'_, Database>,
     book_id: String,
     attachment_id: String,
 ) -> Result<(), String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::reveal(&connection, &database.path, &book_id, &attachment_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::reveal(&connection, &database.path, &book_id, &attachment_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_attachment(
+pub async fn delete_attachment(
     database: State<'_, Database>,
     book_id: String,
     attachment_id: String,
 ) -> Result<(), String> {
-    let mut connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access internal state".to_owned())?;
-    attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
-        .map_err(|error| error.to_string())
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let mut connection = database
+            .connection
+            .lock()
+            .map_err(|_| "Unable to access internal state".to_owned())?;
+        attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }

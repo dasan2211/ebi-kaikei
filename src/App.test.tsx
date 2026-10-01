@@ -226,7 +226,7 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Today's accounting" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open settings and backup" }));
-    expect(screen.getByRole("combobox", { name: "Language" })).toHaveValue("en");
+    expect(await screen.findByRole("combobox", { name: "Language" })).toHaveValue("en");
   });
 
   it("会計作業の現在地と主要画面を表示する", async () => {

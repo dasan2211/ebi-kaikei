@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppShell, type PageId } from "./components/AppShell";
@@ -13,15 +13,15 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { InitialSetupPage } from "./pages/InitialSetupPage";
 import { JournalEntryPage } from "./pages/JournalEntryPage";
 import { JournalBookPage } from "./pages/JournalBookPage";
-import { GeneralLedgerPage } from "./pages/GeneralLedgerPage";
-import { TrialBalancePage } from "./pages/TrialBalancePage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ClosingOperationsPage } from "./pages/ClosingOperationsPage";
-import { AttachmentsPage } from "./pages/AttachmentsPage";
 import type { BookState, ConsumptionTaxStatus } from "./types/book";
 import type { JournalDeletionResult, JournalDeletionScope } from "./types/settings";
 
 const FISCAL_YEAR_STORAGE_KEY = "ebi-kaikei.fiscal-year";
+const GeneralLedgerPage=lazy(()=>import("./pages/GeneralLedgerPage").then((module)=>({default:module.GeneralLedgerPage})));
+const TrialBalancePage=lazy(()=>import("./pages/TrialBalancePage").then((module)=>({default:module.TrialBalancePage})));
+const SettingsPage=lazy(()=>import("./pages/SettingsPage").then((module)=>({default:module.SettingsPage})));
+const ClosingOperationsPage=lazy(()=>import("./pages/ClosingOperationsPage").then((module)=>({default:module.ClosingOperationsPage})));
+const AttachmentsPage=lazy(()=>import("./pages/AttachmentsPage").then((module)=>({default:module.AttachmentsPage})));
 
 function initialFiscalYear(): number {
   const stored = Number(window.localStorage.getItem(FISCAL_YEAR_STORAGE_KEY));
@@ -218,6 +218,7 @@ function AppContent() {
       onFiscalYearChange={handleFiscalYearChange}
       onNavigate={navigate}
     >
+      <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
       {page === "dashboard" ? <DashboardPage bookId={activeBook.id} fiscalYear={fiscalYear} onNavigate={setPage} onStartJournal={() => setPage("journal")} /> : null}
       {page === "accounts" ? <AccountsPage bookId={activeBook.id} key={`accounts-${activeBook.id}`} /> : null}
       {page === "journal" ? <JournalEntryPage bookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} draftEntryId={draftEntryId} onEditorStateChange={updateEditorState} key={`journal-${activeBook.id}-${draftEntryId??"new"}`} /> : null}
@@ -227,6 +228,7 @@ function AppContent() {
       {page === "closing" ? <ClosingOperationsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`closing-${activeBook.id}-${fiscalYear}`} /> : null}
       {page === "attachments" ? <AttachmentsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`attachments-${activeBook.id}-${fiscalYear}`} /> : null}
       {page === "settings" ? <SettingsPage bookId={activeBook.id} fiscalYear={fiscalYear} books={bookState.books} activeBookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} onBookCreate={handleBookCreate} onBookDelete={handleBookDelete} onJournalEntriesDelete={(scope) => handleJournalEntriesDelete(activeBook.id, scope)} onConsumptionTaxStatusChange={(status) => handleConsumptionTaxStatusChange(activeBook.id, status)} onDatabaseRestored={() => window.location.reload()} /> : null}
+      </Suspense>
     </AppShell>
   );
 }
