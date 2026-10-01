@@ -121,3 +121,68 @@ fn exported_journal_csv_can_be_imported_into_another_book() {
     assert_eq!(result.imported_entry_count, 1);
     assert_eq!(result.imported_line_count, 2);
 }
+
+#[test]
+fn preview_rejects_totals_that_overflow_even_when_each_entry_is_balanced() {
+    let (_directory, mut connection) = setup();
+    let csv = format!(
+        "{HEADER}2026-08-13,large-1,draft,Large one,1,debit,1000,Cash,6000000000000000000,\n\
+         2026-08-13,large-1,draft,Large one,2,credit,4000,Sales,6000000000000000000,\n\
+         2026-08-14,large-2,draft,Large two,1,debit,1000,Cash,6000000000000000000,\n\
+         2026-08-14,large-2,draft,Large two,2,credit,4000,Sales,6000000000000000000,\n"
+    );
+
+    let error = csv_import::preview(&connection, BUSINESS_BOOK_ID, &csv)
+        .expect_err("reject aggregate overflow");
+    assert!(error.to_string().contains("overflow"));
+    assert!(csv_import::import(&mut connection, BUSINESS_BOOK_ID, &csv).is_err());
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM journal_entries", [], |row| row.get(0))
+        .expect("count entries after rejected import");
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn preview_rejects_csv_fields_and_column_counts_over_configured_limits() {
+    let (_directory, connection) = setup();
+    let oversized_description = "x".repeat(64 * 1024 + 1);
+    let csv = format!(
+        "{HEADER}2026-08-13,large,draft,{oversized_description},1,debit,1000,Cash,100,\n\
+         2026-08-13,large,draft,{oversized_description},2,credit,4000,Sales,100,\n"
+    );
+    let error = csv_import::preview(&connection, BUSINESS_BOOK_ID, &csv)
+        .expect_err("reject an oversized field");
+    assert!(error.to_string().contains("field exceeds"));
+
+    let extra_columns = (0..55)
+        .map(|index| format!(",extra_{index}"))
+        .collect::<String>();
+    let header = format!("{}{extra_columns}", HEADER.trim_end());
+    let extra_values = ",".repeat(55);
+    let csv = format!(
+        "{header}\n2026-08-13,entry,draft,Entry,1,debit,1000,Cash,100,{extra_values}\n\
+         2026-08-13,entry,draft,Entry,2,credit,4000,Sales,100,{extra_values}\n"
+    );
+    let error = csv_import::preview(&connection, BUSINESS_BOOK_ID, &csv)
+        .expect_err("reject excessive columns");
+    assert!(error.to_string().contains("column limit"));
+}
+
+#[test]
+fn preview_bounds_row_count_and_lines_per_entry() {
+    let (_directory, connection) = setup();
+    let too_many_rows = format!("{HEADER}{}", "\n".repeat(100_001));
+    let error = csv_import::preview(&connection, BUSINESS_BOOK_ID, &too_many_rows)
+        .expect_err("reject excessive row count");
+    assert!(error.to_string().contains("row limit"));
+
+    let mut too_many_lines = HEADER.to_owned();
+    for line_number in 1..=1_001 {
+        too_many_lines.push_str(&format!(
+            "2026-08-13,large,draft,Large,{line_number},debit,1000,Cash,1,\n"
+        ));
+    }
+    let error = csv_import::preview(&connection, BUSINESS_BOOK_ID, &too_many_lines)
+        .expect_err("reject excessive lines per entry");
+    assert!(error.to_string().contains("line limit"));
+}

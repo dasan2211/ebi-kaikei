@@ -8,6 +8,11 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 const MAX_CSV_BYTES: usize = 50 * 1024 * 1024;
+const MAX_CSV_COLUMNS: usize = 64;
+const MAX_CSV_FIELD_BYTES: usize = 64 * 1024;
+const MAX_CSV_ROWS: usize = 100_000;
+const MAX_CSV_ENTRIES: usize = 50_000;
+const MAX_ENTRY_LINES: usize = 1_000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +36,7 @@ pub fn preview(
     csv_content: &str,
 ) -> AppResult<CsvImportPreview> {
     let entries = parse_and_validate(connection, book_id, csv_content)?;
-    Ok(preview_for(&entries))
+    preview_for(&entries)
 }
 
 pub fn import(
@@ -40,7 +45,7 @@ pub fn import(
     csv_content: &str,
 ) -> AppResult<CsvImportResult> {
     let entries = parse_and_validate(connection, book_id, csv_content)?;
-    let result = preview_for(&entries);
+    let result = preview_for(&entries)?;
     journal_repository::save_imported_drafts(connection, book_id, &entries)?;
     Ok(CsvImportResult {
         imported_entry_count: result.entry_count,
@@ -48,25 +53,39 @@ pub fn import(
     })
 }
 
-fn preview_for(entries: &[(String, DraftJournalEntry)]) -> CsvImportPreview {
+fn preview_for(entries: &[(String, DraftJournalEntry)]) -> AppResult<CsvImportPreview> {
     let mut total_debit_minor = 0_i64;
     let mut total_credit_minor = 0_i64;
-    let mut line_count = 0;
+    let mut line_count = 0_usize;
     for (_, entry) in entries {
         for line in &entry.lines {
-            line_count += 1;
+            line_count = line_count.checked_add(1).ok_or_else(|| {
+                AppError::Validation("CSV line count exceeds the supported limit".into())
+            })?;
             match line.side {
-                Side::Debit => total_debit_minor += line.amount_minor,
-                Side::Credit => total_credit_minor += line.amount_minor,
+                Side::Debit => {
+                    total_debit_minor = total_debit_minor
+                        .checked_add(line.amount_minor)
+                        .ok_or_else(|| {
+                            AppError::Validation("CSV aggregate amounts overflow".into())
+                        })?;
+                }
+                Side::Credit => {
+                    total_credit_minor = total_credit_minor
+                        .checked_add(line.amount_minor)
+                        .ok_or_else(|| {
+                            AppError::Validation("CSV aggregate amounts overflow".into())
+                        })?;
+                }
             }
         }
     }
-    CsvImportPreview {
+    Ok(CsvImportPreview {
         entry_count: entries.len(),
         line_count,
         total_debit_minor,
         total_credit_minor,
-    }
+    })
 }
 
 fn parse_and_validate(
@@ -79,32 +98,33 @@ fn parse_and_validate(
             "CSV files must be 50 MB or smaller".into(),
         ));
     }
-    let records = parse_records(csv_content)?;
-    let Some(header) = records.first() else {
+    let mut records = CsvRecordIter::new(csv_content);
+    let Some(header) = records.next() else {
         return Err(AppError::Validation("The CSV file is empty".into()));
     };
-    let columns = HeaderColumns::from_header(header)?;
+    let columns = HeaderColumns::from_header(&header?)?;
     let accounts = account_ids_by_code(connection, book_id)?;
     let tax_codes = tax_code_periods(connection)?;
     let mut entries: Vec<RawEntry> = Vec::new();
     let mut entry_indexes: HashMap<String, usize> = HashMap::new();
 
-    for (row_index, record) in records.iter().enumerate().skip(1) {
+    for (row_index, record) in records.enumerate() {
+        let record = record?;
         if record.iter().all(|field| field.trim().is_empty()) {
             continue;
         }
-        let row_number = row_index + 1;
-        let source_id = columns.required(record, columns.entry_id, row_number, "entry_id")?;
+        let row_number = row_index + 2;
+        let source_id = columns.required(&record, columns.entry_id, row_number, "entry_id")?;
         let transaction_date = columns.required(
-            record,
+            &record,
             columns.transaction_date,
             row_number,
             "transaction_date",
         )?;
         let description =
-            columns.required(record, columns.description, row_number, "description")?;
+            columns.required(&record, columns.description, row_number, "description")?;
         let line_number = columns
-            .required(record, columns.line_number, row_number, "line_number")?
+            .required(&record, columns.line_number, row_number, "line_number")?
             .parse::<usize>()
             .map_err(|_| row_error(row_number, "line_number must be a positive integer"))?;
         if line_number == 0 {
@@ -114,7 +134,7 @@ fn parse_and_validate(
             ));
         }
         let side = match columns
-            .required(record, columns.side, row_number, "side")?
+            .required(&record, columns.side, row_number, "side")?
             .as_str()
         {
             "debit" => Side::Debit,
@@ -122,7 +142,7 @@ fn parse_and_validate(
             _ => return Err(row_error(row_number, "side must be debit or credit")),
         };
         let account_code =
-            columns.required(record, columns.account_code, row_number, "account_code")?;
+            columns.required(&record, columns.account_code, row_number, "account_code")?;
         let account_id = accounts.get(&account_code).cloned().ok_or_else(|| {
             row_error(
                 row_number,
@@ -130,7 +150,7 @@ fn parse_and_validate(
             )
         })?;
         let amount_minor = columns
-            .required(record, columns.amount_minor, row_number, "amount_minor")?
+            .required(&record, columns.amount_minor, row_number, "amount_minor")?
             .parse::<i64>()
             .map_err(|_| row_error(row_number, "amount_minor must be a positive integer"))?;
         if amount_minor <= 0 {
@@ -167,6 +187,11 @@ fn parse_and_validate(
         let entry_index = if let Some(index) = entry_indexes.get(&source_id) {
             *index
         } else {
+            if entries.len() >= MAX_CSV_ENTRIES {
+                return Err(AppError::Validation(format!(
+                    "CSV entry limit is {MAX_CSV_ENTRIES}"
+                )));
+            }
             let index = entries.len();
             entry_indexes.insert(source_id.clone(), index);
             entries.push(RawEntry {
@@ -192,6 +217,12 @@ fn parse_and_validate(
             return Err(row_error(
                 row_number,
                 "line_number is duplicated within the entry",
+            ));
+        }
+        if entry.lines.len() >= MAX_ENTRY_LINES || line_number > MAX_ENTRY_LINES {
+            return Err(row_error(
+                row_number,
+                &format!("entry line limit is {MAX_ENTRY_LINES}"),
             ));
         }
         entry.lines.push(RawLine {
@@ -265,57 +296,153 @@ fn tax_code_periods(
     Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
 }
 
-fn parse_records(input: &str) -> AppResult<Vec<Vec<String>>> {
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let mut records = Vec::new();
-    let mut record = Vec::new();
-    let mut field = String::new();
-    let mut characters = input.chars().peekable();
-    let mut quoted = false;
-
-    while let Some(character) = characters.next() {
-        if quoted {
-            if character == '"' {
-                if characters.peek() == Some(&'"') {
-                    characters.next();
-                    field.push('"');
-                } else {
-                    quoted = false;
-                }
-            } else {
-                field.push(character);
-            }
-            continue;
-        }
-
-        match character {
-            '"' if field.is_empty() => quoted = true,
-            '"' => return Err(AppError::Validation("Unexpected quote in CSV field".into())),
-            ',' => record.push(std::mem::take(&mut field)),
-            '\n' => finish_record(&mut records, &mut record, &mut field),
-            '\r' => {
-                if characters.peek() == Some(&'\n') {
-                    characters.next();
-                }
-                finish_record(&mut records, &mut record, &mut field);
-            }
-            _ => field.push(character),
-        }
-    }
-    if quoted {
-        return Err(AppError::Validation(
-            "The CSV file has an unclosed quote".into(),
-        ));
-    }
-    if !field.is_empty() || !record.is_empty() {
-        finish_record(&mut records, &mut record, &mut field);
-    }
-    Ok(records)
+struct CsvRecordIter<'a> {
+    input: &'a str,
+    position: usize,
+    record: Vec<String>,
+    field: String,
+    quoted: bool,
+    emitted_records: usize,
+    done: bool,
 }
 
-fn finish_record(records: &mut Vec<Vec<String>>, record: &mut Vec<String>, field: &mut String) {
-    record.push(std::mem::take(field));
-    records.push(std::mem::take(record));
+impl<'a> CsvRecordIter<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            input: input.strip_prefix('\u{feff}').unwrap_or(input),
+            position: 0,
+            record: Vec::new(),
+            field: String::new(),
+            quoted: false,
+            emitted_records: 0,
+            done: false,
+        }
+    }
+
+    fn push_character(&mut self, character: char) -> AppResult<()> {
+        if self.field.len().saturating_add(character.len_utf8()) > MAX_CSV_FIELD_BYTES {
+            return Err(AppError::Validation(format!(
+                "CSV field exceeds the {MAX_CSV_FIELD_BYTES}-byte limit"
+            )));
+        }
+        self.field.push(character);
+        Ok(())
+    }
+
+    fn finish_field(&mut self) -> AppResult<()> {
+        if self.record.len() >= MAX_CSV_COLUMNS {
+            return Err(AppError::Validation(format!(
+                "CSV column limit is {MAX_CSV_COLUMNS}"
+            )));
+        }
+        self.record.push(std::mem::take(&mut self.field));
+        Ok(())
+    }
+
+    fn finish_record(&mut self) -> AppResult<Vec<String>> {
+        self.finish_field()?;
+        if self.emitted_records >= MAX_CSV_ROWS.saturating_add(1) {
+            return Err(AppError::Validation(format!(
+                "CSV row limit is {MAX_CSV_ROWS} data rows"
+            )));
+        }
+        self.emitted_records += 1;
+        Ok(std::mem::take(&mut self.record))
+    }
+
+    fn next_character(&self) -> Option<char> {
+        self.input.get(self.position..)?.chars().next()
+    }
+
+    fn advance(&mut self, character: char) {
+        self.position += character.len_utf8();
+    }
+}
+
+impl Iterator for CsvRecordIter<'_> {
+    type Item = AppResult<Vec<String>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        loop {
+            let Some(character) = self.next_character() else {
+                self.done = true;
+                if self.quoted {
+                    return Some(Err(AppError::Validation(
+                        "The CSV file has an unclosed quote".into(),
+                    )));
+                }
+                if !self.field.is_empty() || !self.record.is_empty() {
+                    return Some(self.finish_record());
+                }
+                return None;
+            };
+
+            if self.quoted {
+                self.advance(character);
+                if character == '"' {
+                    if self.next_character() == Some('"') {
+                        self.advance('"');
+                        if let Err(error) = self.push_character('"') {
+                            self.done = true;
+                            return Some(Err(error));
+                        }
+                    } else {
+                        self.quoted = false;
+                    }
+                } else if let Err(error) = self.push_character(character) {
+                    self.done = true;
+                    return Some(Err(error));
+                }
+                continue;
+            }
+
+            self.advance(character);
+            match character {
+                '"' if self.field.is_empty() => {
+                    self.quoted = true;
+                    continue;
+                }
+                '"' => {
+                    self.done = true;
+                    return Some(Err(AppError::Validation(
+                        "Unexpected quote in CSV field".into(),
+                    )));
+                }
+                ',' => {
+                    if let Err(error) = self.finish_field() {
+                        self.done = true;
+                        return Some(Err(error));
+                    }
+                }
+                '\n' => {
+                    let result = self.finish_record();
+                    if result.is_err() {
+                        self.done = true;
+                    }
+                    return Some(result);
+                }
+                '\r' => {
+                    if self.next_character() == Some('\n') {
+                        self.advance('\n');
+                    }
+                    let result = self.finish_record();
+                    if result.is_err() {
+                        self.done = true;
+                    }
+                    return Some(result);
+                }
+                _ => {
+                    if let Err(error) = self.push_character(character) {
+                        self.done = true;
+                        return Some(Err(error));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn row_error(row_number: usize, message: &str) -> AppError {
@@ -396,7 +523,8 @@ mod tests {
 
     #[test]
     fn parser_handles_bom_quotes_commas_and_embedded_newlines() {
-        let records = parse_records("\u{feff}a,b,c\r\n1,\"two, fields\",\"three\nlines\"\r\n")
+        let records = CsvRecordIter::new("\u{feff}a,b,c\r\n1,\"two, fields\",\"three\nlines\"\r\n")
+            .collect::<AppResult<Vec<_>>>()
             .expect("parse CSV");
         assert_eq!(records[0], ["a", "b", "c"]);
         assert_eq!(records[1], ["1", "two, fields", "three\nlines"]);
@@ -404,7 +532,9 @@ mod tests {
 
     #[test]
     fn parser_rejects_unclosed_quotes() {
-        let error = parse_records("a,b\n1,\"open").expect_err("reject invalid CSV");
+        let error = CsvRecordIter::new("a,b\n1,\"open")
+            .collect::<AppResult<Vec<_>>>()
+            .expect_err("reject invalid CSV");
         assert!(error.to_string().contains("unclosed quote"));
     }
 }
