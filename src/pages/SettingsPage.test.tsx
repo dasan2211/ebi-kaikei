@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPage } from "./SettingsPage";
 
 const mocks = vi.hoisted(() => ({
+  getAccountingPeriod:vi.fn(),
+  setAccountingPeriod:vi.fn(),
   createBackup: vi.fn(),
   getAutomaticBackupSettings: vi.fn(),
   getDatabaseInfo: vi.fn(),
@@ -23,6 +25,8 @@ vi.mock("../i18n/context", () => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  getAccountingPeriod:mocks.getAccountingPeriod,
+  setAccountingPeriod:mocks.setAccountingPeriod,
   createBackup: mocks.createBackup,
   getAutomaticBackupSettings: mocks.getAutomaticBackupSettings,
   getDatabaseInfo: mocks.getDatabaseInfo,
@@ -37,6 +41,8 @@ vi.mock("../lib/tauri", () => ({
 }));
 
 beforeEach(() => {
+  mocks.getAccountingPeriod.mockReset().mockResolvedValue({bookId:"book-business-income",fiscalYear:2026,isClosed:false});
+  mocks.setAccountingPeriod.mockReset().mockResolvedValue({bookId:"book-business-income",fiscalYear:2026,isClosed:true});
   vi.stubGlobal("confirm", vi.fn(() => true));
   window.localStorage.clear();
   delete document.documentElement.dataset.fontFamily;
@@ -68,6 +74,12 @@ beforeEach(() => {
 });
 
 describe("SettingsPage", () => {
+  it("closes the selected book year and offers reopening", async ()=>{
+    const user=userEvent.setup();render(<SettingsPage bookId="book-business-income" fiscalYear={2026} />);
+    await screen.findByText("settings.period.open");await user.click(screen.getByRole("button",{name:"settings.period.close"}));
+    expect(mocks.setAccountingPeriod).toHaveBeenCalledWith("book-business-income",2026,true);
+    expect(await screen.findByText("settings.period.closed")).toBeInTheDocument();expect(screen.getByRole("button",{name:"settings.period.reopen"})).toBeEnabled();
+  });
   it("creates a named book from settings", async () => {
     const onBookCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();

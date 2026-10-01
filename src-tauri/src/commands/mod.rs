@@ -41,50 +41,163 @@ use crate::{
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
-pub fn select_journal_csv(database:State<'_,Database>,book_id:String)->Result<Option<crate::application::native_files::CsvSelection>,String> {
-    *database.csv_selection.lock().map_err(|_|"Unable to select CSV".to_owned())?=None;
-    let Some(path)=rfd::FileDialog::new().add_filter("CSV",&["csv"]).pick_file() else {return Ok(None)};
+pub fn get_accounting_period(database:State<'_,Database>,book_id:String,fiscal_year:i32)->Result<crate::domain::period::AccountingPeriod,String> {
     let connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
-    let (selection,preview)=crate::application::native_files::prepare_csv(&connection,&book_id,&path).map_err(|e|e.to_string())?;
+    crate::repository::period_repository::get_period(&connection,&book_id,fiscal_year).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub fn set_accounting_period(database:State<'_,Database>,book_id:String,fiscal_year:i32,is_closed:bool)->Result<crate::domain::period::AccountingPeriod,String> {
+    let mut connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
+    crate::repository::period_repository::set_closed(&mut connection,&book_id,fiscal_year,is_closed).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+pub fn list_attachment_page(
+    database: State<'_, Database>,
+    book_id: String,
+    request: ReportPageRequest,
+) -> Result<crate::repository::evidence_repository::EvidencePage, String> {
+    let connection = database
+        .connection
+        .lock()
+        .map_err(|_| "Unable to access database".to_owned())?;
+    crate::repository::evidence_repository::list_page(&connection, &book_id, &request)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn select_journal_csv(
+    database: State<'_, Database>,
+    book_id: String,
+) -> Result<Option<crate::application::native_files::CsvSelection>, String> {
+    *database
+        .csv_selection
+        .lock()
+        .map_err(|_| "Unable to select CSV".to_owned())? = None;
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let connection = database
+        .connection
+        .lock()
+        .map_err(|_| "Unable to access database".to_owned())?;
+    let (selection, preview) =
+        crate::application::native_files::prepare_csv(&connection, &book_id, &path)
+            .map_err(|e| e.to_string())?;
     drop(connection);
-    *database.csv_selection.lock().map_err(|_|"Unable to select CSV".to_owned())?=Some(selection);
+    *database
+        .csv_selection
+        .lock()
+        .map_err(|_| "Unable to select CSV".to_owned())? = Some(selection);
     Ok(Some(preview))
 }
 
 #[tauri::command]
-pub fn import_selected_journal_csv(database:State<'_,Database>,book_id:String,token:String)->Result<CsvImportResult,String> {
-    let selection=database.csv_selection.lock().map_err(|_|"Unable to access selected CSV".to_owned())?.clone().ok_or_else(||"Select a CSV first".to_owned())?;
-    let mut connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
-    let result=crate::application::native_files::import_selected_csv(&mut connection,&book_id,&token,&selection).map_err(|e|e.to_string())?;
+pub fn import_selected_journal_csv(
+    database: State<'_, Database>,
+    book_id: String,
+    token: String,
+) -> Result<CsvImportResult, String> {
+    let selection = database
+        .csv_selection
+        .lock()
+        .map_err(|_| "Unable to access selected CSV".to_owned())?
+        .clone()
+        .ok_or_else(|| "Select a CSV first".to_owned())?;
+    let mut connection = database
+        .connection
+        .lock()
+        .map_err(|_| "Unable to access database".to_owned())?;
+    let result = crate::application::native_files::import_selected_csv(
+        &mut connection,
+        &book_id,
+        &token,
+        &selection,
+    )
+    .map_err(|e| e.to_string())?;
     drop(connection);
-    let mut current=database.csv_selection.lock().map_err(|_|"Unable to access selected CSV".to_owned())?;
-    if current.as_ref().is_some_and(|s|s.token==token) {*current=None;}
+    let mut current = database
+        .csv_selection
+        .lock()
+        .map_err(|_| "Unable to access selected CSV".to_owned())?;
+    if current.as_ref().is_some_and(|s| s.token == token) {
+        *current = None;
+    }
     Ok(result)
 }
 
 #[tauri::command]
-pub fn select_attachment_file(database:State<'_,Database>,book_id:String,entry_id:String)->Result<Option<Attachment>,String> {
-    let Some(path)=rfd::FileDialog::new().add_filter("Evidence",&["pdf","png","jpg","jpeg","webp"]).pick_file() else {return Ok(None)};
-    let bytes=crate::application::native_files::read_limited(&path,20*1024*1024).map_err(|e|e.to_string())?;
-    let name=path.file_name().unwrap_or_default().to_string_lossy();
-    let connection=database.connection.lock().map_err(|_|"Unable to access database".to_owned())?;
-    attachments::add(&connection,&database.path,&book_id,&entry_id,&name,&bytes).map(Some).map_err(|e|e.to_string())
+pub fn select_attachment_file(
+    database: State<'_, Database>,
+    book_id: String,
+    entry_id: String,
+) -> Result<Option<Attachment>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Evidence", &["pdf", "png", "jpg", "jpeg", "webp"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let bytes = crate::application::native_files::read_limited(&path, 20 * 1024 * 1024)
+        .map_err(|e| e.to_string())?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let connection = database
+        .connection
+        .lock()
+        .map_err(|_| "Unable to access database".to_owned())?;
+    attachments::add(
+        &connection,
+        &database.path,
+        &book_id,
+        &entry_id,
+        &name,
+        &bytes,
+    )
+    .map(Some)
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String)->Result<DraftJournalEntry,String> {
-    let db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
-    journal_repository::get_draft(&db,&book_id,&entry_id).map_err(|e|e.to_string())
+pub fn get_draft_entry(
+    database: State<'_, Database>,
+    book_id: String,
+    entry_id: String,
+) -> Result<DraftJournalEntry, String> {
+    let db = database
+        .connection
+        .lock()
+        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    journal_repository::get_draft(&db, &book_id, &entry_id).map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub fn update_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String,request:DraftJournalEntry)->Result<String,String> {
-    let mut db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
-    journal_repository::update_draft(&mut db,&book_id,&entry_id,&request).map_err(|e|e.to_string())
+pub fn update_draft_entry(
+    database: State<'_, Database>,
+    book_id: String,
+    entry_id: String,
+    request: DraftJournalEntry,
+) -> Result<String, String> {
+    let mut db = database
+        .connection
+        .lock()
+        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    journal_repository::update_draft(&mut db, &book_id, &entry_id, &request)
+        .map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub fn delete_draft_entry(database:State<'_,Database>,book_id:String,entry_id:String)->Result<JournalDeletionResult,String> {
-    let mut db=database.connection.lock().map_err(|_|"内部状態を取得できませんでした".to_owned())?;
-    journal_cleanup::delete_draft(&mut db,&database.path,&book_id,&entry_id).map_err(|e|e.to_string())
+pub fn delete_draft_entry(
+    database: State<'_, Database>,
+    book_id: String,
+    entry_id: String,
+) -> Result<JournalDeletionResult, String> {
+    let mut db = database
+        .connection
+        .lock()
+        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    journal_cleanup::delete_draft(&mut db, &database.path, &book_id, &entry_id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -213,14 +326,28 @@ pub fn save_draft_entry(
 }
 
 #[tauri::command]
-pub fn list_accounts_for_management(database: State<'_, Database>, book_id: String) -> Result<Vec<Account>, String> {
-    let connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
-    account_repository::list_for_management(&connection, &book_id).map_err(|error| error.to_string())
+pub fn list_accounts_for_management(
+    database: State<'_, Database>,
+    book_id: String,
+) -> Result<Vec<Account>, String> {
+    let connection = database
+        .connection
+        .lock()
+        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+    account_repository::list_for_management(&connection, &book_id)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn save_account(database: State<'_, Database>, book_id: String, request: SaveAccountRequest) -> Result<String, String> {
-    let mut connection = database.connection.lock().map_err(|_| "内部状態を取得できませんでした".to_owned())?;
+pub fn save_account(
+    database: State<'_, Database>,
+    book_id: String,
+    request: SaveAccountRequest,
+) -> Result<String, String> {
+    let mut connection = database
+        .connection
+        .lock()
+        .map_err(|_| "内部状態を取得できませんでした".to_owned())?;
     account_repository::save(&mut connection, &book_id, &request).map_err(|error| error.to_string())
 }
 
@@ -851,18 +978,4 @@ pub fn delete_attachment(
         .map_err(|_| "Unable to access internal state".to_owned())?;
     attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
         .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn list_attachment_page(
-    database: State<'_, Database>,
-    book_id: String,
-    request: ReportPageRequest,
-) -> Result<crate::repository::evidence_repository::EvidencePage, String> {
-    let connection = database
-        .connection
-        .lock()
-        .map_err(|_| "Unable to access database".to_owned())?;
-    crate::repository::evidence_repository::list_page(&connection, &book_id, &request)
-        .map_err(|e| e.to_string())
 }

@@ -124,6 +124,18 @@ export function importSelectedJournalCsv(bookId:string,token:string):Promise<Csv
 export function selectAttachmentFile(bookId:string,entryId:string):Promise<Attachment|null> {
   return invoke("select_attachment_file",{bookId,entryId});
 }
+
+export function listAttachmentPage(bookId:string,request:ReportPageRequest):Promise<{items:Attachment[];total:number;limit:number;offset:number}> {
+  return invoke("list_attachment_page",{bookId,request});
+}
+
+export type AccountingPeriod = {bookId:string;fiscalYear:number;isClosed:boolean};
+export function getAccountingPeriod(bookId:string,fiscalYear:number):Promise<AccountingPeriod> {
+  return invoke("get_accounting_period",{bookId,fiscalYear});
+}
+export function setAccountingPeriod(bookId:string,fiscalYear:number,isClosed:boolean):Promise<AccountingPeriod> {
+  return invoke("set_accounting_period",{bookId,fiscalYear,isClosed});
+}
 export function updateDraftEntry(bookId: string, entryId: string, request: DraftJournalEntry): Promise<string> {
   return invoke("update_draft_entry", {bookId,entryId,request});
 }
@@ -304,8 +316,4 @@ export function openEvidenceLink(bookId: string, attachmentId: string): Promise<
 
 export function deleteAttachment(bookId: string, attachmentId: string): Promise<void> {
   return invoke<void>("delete_attachment", { bookId, attachmentId });
-}
-
-export function listAttachmentPage(bookId:string,request:ReportPageRequest):Promise<{items:Attachment[];total:number;limit:number;offset:number}> {
-  return invoke("list_attachment_page",{bookId,request});
 }

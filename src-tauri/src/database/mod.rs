@@ -2,12 +2,12 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc,Mutex},
+    sync::{Arc, Mutex},
 };
 mod legacy;
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
-pub const LATEST_SCHEMA_VERSION: i64 = 16;
+pub const LATEST_SCHEMA_VERSION: i64 = 17;
 
 #[derive(Clone)]
 pub struct Database {
@@ -44,10 +44,22 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
     }
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < 15 {
-        apply_migration(&mut connection, include_str!("migrations/0015_auxiliary_history.sql"))?;
+        apply_migration(
+            &mut connection,
+            include_str!("migrations/0015_auxiliary_history.sql"),
+        )?;
     }
     if version < 16 {
-        apply_migration(&mut connection, include_str!("migrations/0016_account_names.sql"))?;
+        apply_migration(
+            &mut connection,
+            include_str!("migrations/0016_account_names.sql"),
+        )?;
+    }
+    if version < 17 {
+        apply_migration(
+            &mut connection,
+            include_str!("migrations/0017_accounting_periods.sql"),
+        )?;
     }
     crate::application::initial_setup::ensure_missing_accounts(&connection)?;
     Ok(connection)

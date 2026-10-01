@@ -28,6 +28,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_setup_status,
+            commands::get_accounting_period,
+            commands::set_accounting_period,
             commands::complete_initial_setup,
             commands::list_books,
             commands::create_book,

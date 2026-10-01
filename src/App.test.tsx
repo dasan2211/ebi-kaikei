@@ -57,6 +57,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("./lib/tauri", () => ({
+  getAccountingPeriod:vi.fn().mockResolvedValue({bookId:"book-business-income",fiscalYear:2026,isClosed:false}),
+  setAccountingPeriod:vi.fn(),
   listAttachmentPage: vi.fn().mockResolvedValue({items:[],total:0,limit:100,offset:0}),
   selectAttachmentFile: vi.fn(),
   selectJournalCsv: vi.fn(),

@@ -423,6 +423,15 @@ trial_balance:
     closing: 期末残高
 
 settings:
+  period:
+    title: "{year}年度の締め"
+    description: 締めると、この年度の仕訳を追加・変更・削除できません。下書きを整理してから締めてください。訂正時は年度を再開できます。
+    open: 入力可能
+    closed: 締め済み
+    close: 年度を締める
+    reopen: 年度を再開する
+    confirm_close: "{year}年度を締めますか？"
+    confirm_reopen: "訂正のために{year}年度を再開しますか？"
   kicker: SETTINGS & LOCAL DATA
   title: 設定・バックアップ
   subtitle: この端末に保存されている会計データとアプリ設定を管理します。

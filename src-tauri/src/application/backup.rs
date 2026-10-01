@@ -512,6 +512,7 @@ fn validate_connection(connection: &Connection) -> AppResult<()> {
         "app_settings",
         "books",
         "book_accounts",
+        "accounting_periods",
         "tax_codes",
         "journal_entries",
         "journal_lines",
@@ -788,6 +789,44 @@ mod tests {
         repository::journal_repository,
     };
 
+    fn downgrade_backup_to_schema_16(path: &Path) {
+        Connection::open(path)
+            .expect("open backup for prior-schema simulation")
+            .execute_batch(
+                "DROP TRIGGER journal_entries_validate_date_insert;
+                 DROP TRIGGER journal_entries_validate_date_update;
+                 DROP TRIGGER journal_entries_require_open_period_insert;
+                 DROP TRIGGER journal_entries_require_open_period_update;
+                 DROP TRIGGER journal_entries_require_open_period_delete;
+                 DROP TRIGGER journal_lines_require_open_period_insert;
+                 DROP TRIGGER journal_lines_require_open_period_update;
+                 DROP TRIGGER journal_lines_require_open_period_delete;
+                 DROP TRIGGER journal_lines_require_book_account;
+                 DROP TRIGGER journal_lines_validate_tax_code;
+                 DROP TABLE accounting_periods;
+                 CREATE TRIGGER journal_lines_require_book_account
+                 BEFORE INSERT ON journal_lines
+                 WHEN NOT EXISTS (
+                     SELECT 1 FROM journal_entries je
+                     INNER JOIN book_accounts ba ON ba.book_id = je.book_id
+                     WHERE je.id = NEW.entry_id AND ba.account_id = NEW.account_id AND ba.is_active = 1
+                 )
+                 BEGIN SELECT RAISE(ABORT, 'account is not enabled for this book'); END;
+                 CREATE TRIGGER journal_lines_validate_tax_code
+                 BEFORE INSERT ON journal_lines
+                 WHEN NEW.tax_code_id IS NOT NULL AND NOT EXISTS (
+                     SELECT 1 FROM tax_codes tc
+                     INNER JOIN journal_entries je ON je.id = NEW.entry_id
+                     WHERE tc.id = NEW.tax_code_id AND tc.is_active = 1
+                       AND tc.valid_from <= je.transaction_date
+                       AND (tc.valid_to IS NULL OR tc.valid_to >= je.transaction_date)
+                 )
+                 BEGIN SELECT RAISE(ABORT, 'tax code is not effective on the transaction date'); END;
+                 PRAGMA user_version = 16;",
+            )
+            .expect("mark backup as schema 16");
+    }
+
     #[test]
     fn backup_and_restore_replace_the_live_database_safely() {
         let directory = tempfile::tempdir().expect("temporary directory");
@@ -955,12 +994,7 @@ mod tests {
         let backup =
             create_in_directory(&connection, &database_path, &backups).expect("create backup");
         let backup_path = backups.join(&backup.file_name);
-        Connection::open(&backup_path)
-            .expect("open backup for legacy version simulation")
-            .execute_batch(
-                "ALTER TABLE book_accounts DROP COLUMN name_override; PRAGMA user_version = 15;",
-            )
-            .expect("mark backup as prior schema");
+        downgrade_backup_to_schema_16(&backup_path);
 
         restore_from_directories(
             &mut connection,
@@ -979,7 +1013,7 @@ mod tests {
         let restored_version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("read restored version");
-        assert_eq!(source_version, 15);
+        assert_eq!(source_version, 16);
         assert_eq!(restored_version, LATEST_SCHEMA_VERSION);
     }
 
@@ -997,12 +1031,7 @@ mod tests {
         let safety = create_with_prefix(&connection, &database_path, &backups, PRE_RESTORE_PREFIX)
             .expect("create safety snapshot");
         let safety_path = backups.join(&safety.file_name);
-        Connection::open(&safety_path)
-            .expect("open safety snapshot for prior-version simulation")
-            .execute_batch(
-                "ALTER TABLE book_accounts DROP COLUMN name_override; PRAGMA user_version = 15;",
-            )
-            .expect("mark safety snapshot as prior schema");
+        downgrade_backup_to_schema_16(&safety_path);
         let source = create_in_directory(&connection, &database_path, &backups)
             .expect("create source backup");
         let source_path = backups.join(&source.file_name);
@@ -1056,6 +1085,6 @@ mod tests {
                 .expect("reopen original safety backup")
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read original safety version");
-        assert_eq!(safety_version, 15);
+        assert_eq!(safety_version, 16);
     }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/context";
+import { getAccountingPeriod,setAccountingPeriod,type AccountingPeriod } from "../lib/tauri";
 import { getStoredFontFamily, saveFontFamily } from "../lib/font-family";
 import { todayLocalDate } from "../lib/local-date";
 import { formatYen } from "../lib/money";
@@ -65,6 +66,20 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [automaticBackupBusy, setAutomaticBackupBusy] = useState(false);
   const [importFileName, setImportFileName] = useState("");
   const [importToken, setImportToken] = useState("");
+  const [period,setPeriod]=useState<AccountingPeriod|null>(null);
+  const [periodBusy,setPeriodBusy]=useState(false);
+  const [periodError,setPeriodError]=useState<string|null>(null);
+  useEffect(()=>{
+    let active=true;
+    setPeriod(null);setPeriodError(null);
+    getAccountingPeriod(bookId,fiscalYear).then((next)=>{if(active)setPeriod(next);}).catch((reason)=>{if(active)setPeriodError(errorText(reason));});
+    return ()=>{active=false;};
+  },[bookId,fiscalYear]);
+  async function togglePeriod() {
+    if(!period || periodBusy || !window.confirm(t(period.isClosed?"settings.period.confirm_reopen":"settings.period.confirm_close",{year:fiscalYear}))) return;
+    setPeriodBusy(true);setPeriodError(null);
+    try{setPeriod(await setAccountingPeriod(bookId,fiscalYear,!period.isClosed));}catch(reason){setPeriodError(errorText(reason));}finally{setPeriodBusy(false);}
+  }
   const [importPreview, setImportPreview] = useState<CsvImportPreview | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
@@ -338,6 +353,11 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
       </div>
 
       <div className="settings-grid">
+        <article className="settings-card">
+          <header className="settings-card-header"><div><h2>{t("settings.period.title",{year:fiscalYear})}</h2><small>{t("settings.period.description")}</small></div></header>
+          <div className="settings-action-row"><p role="status">{period?t(period.isClosed?"settings.period.closed":"settings.period.open"):t("common.loading")}</p><button className="secondary-button" type="button" disabled={!period||periodBusy} onClick={()=>void togglePeriod()}>{t(periodBusy?"common.processing":period?.isClosed?"settings.period.reopen":"settings.period.close")}</button></div>
+          {periodError?<p className="error-banner" role="alert">{periodError}</p>:null}
+        </article>
         <article className="settings-card">
           <header className="settings-card-header">
             <span className="settings-glyph" aria-hidden="true">BK</span>

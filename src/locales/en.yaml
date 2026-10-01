@@ -423,6 +423,15 @@ trial_balance:
     closing: Closing balance
 
 settings:
+  period:
+    title: "Fiscal year {year}"
+    description: Closing prevents adding, changing or deleting entries in this year. Resolve drafts before closing; reopen to make corrections.
+    open: Open for entry
+    closed: Closed
+    close: Close fiscal year
+    reopen: Reopen fiscal year
+    confirm_close: "Close fiscal year {year}?"
+    confirm_reopen: "Reopen fiscal year {year} for corrections?"
   kicker: SETTINGS & LOCAL DATA
   title: Settings & backup
   subtitle: Manage accounting data and application settings stored on this device.
