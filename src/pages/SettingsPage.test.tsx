@@ -80,6 +80,36 @@ describe("SettingsPage", () => {
     expect(mocks.setAccountingPeriod).toHaveBeenCalledWith("book-business-income",2026,true);
     expect(await screen.findByText("settings.period.closed")).toBeInTheDocument();expect(screen.getByRole("button",{name:"settings.period.reopen"})).toBeEnabled();
   });
+  it("keeps a period open after cancellation or a draft rejection, then permits retry and reopening", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    mocks.setAccountingPeriod
+      .mockRejectedValueOnce(new Error("year still has drafts"))
+      .mockResolvedValueOnce({ bookId: "book-business-income", fiscalYear: 2026, isClosed: true })
+      .mockResolvedValueOnce({ bookId: "book-business-income", fiscalYear: 2026, isClosed: false });
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" fiscalYear={2026} />);
+
+    await screen.findByText("settings.period.open");
+    await user.click(screen.getByRole("button", { name: "settings.period.close" }));
+    expect(confirm).toHaveBeenCalledWith("settings.period.confirm_close");
+    expect(mocks.setAccountingPeriod).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "settings.period.close" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("year still has drafts");
+    expect(screen.getByText("settings.period.open")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "settings.period.close" }));
+    expect(await screen.findByText("settings.period.closed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "settings.period.reopen" }));
+    expect(await screen.findByText("settings.period.open")).toBeInTheDocument();
+    expect(mocks.setAccountingPeriod.mock.calls).toEqual([
+      ["book-business-income", 2026, true],
+      ["book-business-income", 2026, true],
+      ["book-business-income", 2026, false]
+    ]);
+  });
   it("creates a named book from settings", async () => {
     const onBookCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
