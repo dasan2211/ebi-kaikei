@@ -852,3 +852,17 @@ pub fn delete_attachment(
     attachments::delete(&mut connection, &database.path, &book_id, &attachment_id)
         .map_err(|error| error.to_string())
 }
+
+#[tauri::command]
+pub fn list_attachment_page(
+    database: State<'_, Database>,
+    book_id: String,
+    request: ReportPageRequest,
+) -> Result<crate::repository::evidence_repository::EvidencePage, String> {
+    let connection = database
+        .connection
+        .lock()
+        .map_err(|_| "Unable to access database".to_owned())?;
+    crate::repository::evidence_repository::list_page(&connection, &book_id, &request)
+        .map_err(|e| e.to_string())
+}

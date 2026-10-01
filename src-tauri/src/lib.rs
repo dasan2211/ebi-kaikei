@@ -83,6 +83,7 @@ pub fn run() {
             commands::list_inventory_counts,
             commands::post_inventory_adjustment,
             commands::list_attachments,
+            commands::list_attachment_page,
             commands::add_attachment,
             commands::add_evidence_link,
             commands::reveal_attachment,

@@ -305,3 +305,7 @@ export function openEvidenceLink(bookId: string, attachmentId: string): Promise<
 export function deleteAttachment(bookId: string, attachmentId: string): Promise<void> {
   return invoke<void>("delete_attachment", { bookId, attachmentId });
 }
+
+export function listAttachmentPage(bookId:string,request:ReportPageRequest):Promise<{items:Attachment[];total:number;limit:number;offset:number}> {
+  return invoke("list_attachment_page",{bookId,request});
+}

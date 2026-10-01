@@ -637,6 +637,10 @@ closing:
     note: Uses the periodic method to transfer beginning inventory to Purchases and ending inventory to Inventory in one posted journal entry.
 
 attachments:
+  entry_search: Search journal entries
+  entry_pages: Journal entry pages
+  evidence_search: Search evidence
+  evidence_pages: Evidence pages
   file_selection_note: Choose and add a file using the Add button. Maximum 20 MB.
   kicker: SOURCE DOCUMENTS
   title: Documents & attachments
