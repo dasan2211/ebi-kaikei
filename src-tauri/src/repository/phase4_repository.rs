@@ -230,13 +230,24 @@ pub fn post_depreciation(
         ));
     }
     let total_months = asset.useful_life_years * 12;
-    let elapsed_months = ((fiscal_year - acquisition.year() as i64) * 12
-        + (13 - acquisition.month() as i64))
-        .clamp(0, total_months);
     let depreciable = asset.acquisition_cost_minor - asset.residual_value_minor;
-    let scheduled_accumulated =
-        (depreciable as i128 * elapsed_months as i128 / total_months as i128) as i64;
-    let amount_minor = scheduled_accumulated - asset.accumulated_depreciation_minor;
+    let scheduled = |year:i64| {
+        let months=((year-acquisition.year() as i64)*12+(13-acquisition.month() as i64)).clamp(0,total_months);
+        (depreciable as i128*months as i128/total_months as i128) as i64
+    };
+    let yearly_amounts={
+        let mut s=transaction.prepare("SELECT fad.fiscal_year,SUM(fad.amount_minor) FROM fixed_asset_depreciations fad JOIN journal_entries je ON je.id=fad.journal_entry_id WHERE fad.asset_id=?1 AND je.status='posted' GROUP BY fad.fiscal_year ORDER BY fad.fiscal_year")?;
+        let rows=s.query_map([asset_id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?.collect::<Result<Vec<_>,_>>()?;rows
+    };
+    let preceding:i64=yearly_amounts.iter().filter(|(year,_)|*year<fiscal_year).map(|(_,amount)|amount).sum();
+    let mut amount_minor=(scheduled(fiscal_year)-preceding).min(depreciable-asset.accumulated_depreciation_minor);
+    // A later catch-up posting may already cover this year's expense. Bound
+    // backfills by every subsequent schedule to prevent double depreciation.
+    let mut accumulated=0;
+    for (year,amount) in yearly_amounts {
+        accumulated+=amount;
+        if year>fiscal_year {amount_minor=amount_minor.min(scheduled(year)-accumulated);}
+    }
     if amount_minor <= 0 {
         return Err(AppError::Validation(
             "No depreciation remains for this fiscal year".into(),
