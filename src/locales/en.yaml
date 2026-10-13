@@ -332,6 +332,7 @@ reports:
     next: Next
 
 journal_book:
+  reset_filters: Reset filters
   show_account_codes: Show account codes
   date_year: "{year}"
   date_full: Year shown

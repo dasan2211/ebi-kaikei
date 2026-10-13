@@ -332,6 +332,7 @@ reports:
     next: 次へ
 
 journal_book:
+  reset_filters: フィルターをリセット
   show_account_codes: 科目番号を表示
   date_year: "{year}年"
   date_full: 年月日

@@ -310,6 +310,17 @@
   align-items: end;
 }
 
+.journal-book-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.journal-book-filter-row > .secondary-button {
+  flex: 0 0 auto;
+}
+
 .journal-book-display-options {
   display: flex;
   flex-wrap: wrap;

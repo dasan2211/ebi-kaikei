@@ -234,7 +234,10 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
 
       <div className="table-card report-card">
         <div className="table-toolbar journal-book-toolbar">
-          <ReportFilters value={filters} onChange={handleFilterChange} />
+          <div className="journal-book-filter-row">
+            <ReportFilters value={filters} onChange={handleFilterChange} />
+            <button type="button" className="secondary-button" onClick={() => handleFilterChange(initialFilters(fiscalYear))}>{t("journal_book.reset_filters")}</button>
+          </div>
           <div className="journal-book-display-options">
             <label className="journal-code-toggle">
               <input type="checkbox" checked={showAccountCodes} onChange={(event) => setShowAccountCodes(event.target.checked)} />

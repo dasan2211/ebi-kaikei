@@ -183,6 +183,37 @@ describe("report pages", () => {
     }));
   });
 
+  it("全フィルターをリセットし選択年度の先頭ページへ戻る", async () => {
+    const user = userEvent.setup();
+    mocks.listJournalBook.mockImplementation((_bookId, request) => Promise.resolve({
+      ...journalPage,
+      items: [{ ...journalPage.items[0], transactionDate: "2025-08-13" }],
+      total: 201,
+      offset: request.offset
+    }));
+    render(<JournalBookPage bookId="book-1" fiscalYear={2025} />);
+    await screen.findByText("現金売上");
+    await user.type(screen.getByLabelText("reports.filters.search"), "売上");
+    await user.selectOptions(screen.getByLabelText("reports.filters.status"), "draft");
+    fireEvent.change(screen.getByLabelText("reports.filters.start_date"), { target: { value: "2024-01-01" } });
+    fireEvent.change(screen.getByLabelText("reports.filters.end_date"), { target: { value: "2027-12-31" } });
+    await user.click(screen.getByRole("checkbox", { name: "journal_book.show_account_codes" }));
+    await user.click(screen.getByRole("button", { name: "reports.pagination.next" }));
+    await waitFor(() => expect(mocks.listJournalBook).toHaveBeenLastCalledWith("book-1", expect.objectContaining({ offset: 100 })));
+
+    await user.click(screen.getByRole("button", { name: "journal_book.reset_filters" }));
+    await screen.findByText("08/13");
+    expect(screen.getByLabelText("reports.filters.search")).toHaveValue("");
+    expect(screen.getByLabelText("reports.filters.status")).toHaveValue("");
+    expect(screen.getByLabelText("reports.filters.start_date")).toHaveValue("2025-01-01");
+    expect(screen.getByLabelText("reports.filters.end_date")).toHaveValue("2025-12-31");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "journal_book.show_account_codes" })).toBeChecked();
+    expect(mocks.listJournalBook).toHaveBeenLastCalledWith("book-1", expect.objectContaining({
+      startDate: "2025-01-01", endDate: "2025-12-31", query: undefined, status: undefined, offset: 0
+    }));
+  });
+
   it("取得した仕訳に別年度の日付があれば年を省略しない", async () => {
     mocks.listJournalBook.mockResolvedValue({ ...journalPage, items: [{ ...journalPage.items[0], transactionDate: "2025-12-31" }] });
     render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
