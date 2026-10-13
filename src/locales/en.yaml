@@ -332,6 +332,12 @@ reports:
     next: Next
 
 journal_book:
+  show_account_codes: Show account codes
+  date_year: "{year}"
+  date_full: Year shown
+  outside_fiscal_year_title: Viewing outside the selected fiscal year
+  outside_fiscal_year: "The search extends beyond fiscal year {year} (January 1–December 31). Transaction dates include the year."
+  reset_fiscal_year: Reset to selected fiscal year
   draft_resume: Resume draft
   draft_post: Post draft
   draft_delete_confirm: Delete this draft and its evidence? This cannot be undone.
@@ -380,7 +386,7 @@ journal_book:
     description: "“{description}” was created to offset the original journal entry."
     notice: This action is unavailable because reversing a reversal would make the audit trail unclear. Review the original entry and its reversal instead.
   columns:
-    date: Transaction date
+    date: Date
     description: Description
     status: Status
     actions: Actions

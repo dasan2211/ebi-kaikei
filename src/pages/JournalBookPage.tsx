@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { JournalBookStatusLegend, JournalBookTable } from "../components/JournalBookTable";
 import { ReportFilters, type ReportFilterValue } from "../components/ReportFilters";
 import { ReportExportButton } from "../components/ReportExportButton";
 import { ReportPagination } from "../components/ReportPagination";
@@ -8,7 +9,7 @@ import { formatYen, parseYenInput } from "../lib/money";
 import { deleteDraftEntry, postJournalEntry, exportJournalBookCsv, listAccounts, listJournalBook, reviseJournalEntry, reverseJournalEntry } from "../lib/tauri";
 import type { Account } from "../types/account";
 import type { JournalSide } from "../types/journal";
-import type { JournalBookEntry, JournalBookLine, JournalBookPage as JournalBookPageData } from "../types/reports";
+import type { JournalBookEntry, JournalBookPage as JournalBookPageData } from "../types/reports";
 
 const PAGE_SIZE = 100;
 
@@ -29,19 +30,6 @@ type EditableEntry = {
 
 function initialFilters(fiscalYear: number): ReportFilterValue {
   return { startDate: `${fiscalYear}-01-01`, endDate: `${fiscalYear}-12-31`, status: "", query: "" };
-}
-
-function SideLines({ lines }: { lines: JournalBookLine[] }) {
-  return (
-    <div className="book-side-lines">
-      {lines.map((line) => (
-        <div key={line.id}>
-          <span><small>{line.accountCode}</small>{line.accountName}{line.memo ? <em>{line.memo}</em> : null}</span>
-          <strong>{formatYen(line.amountMinor)}</strong>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function toEditableEntry(entry: JournalBookEntry): EditableEntry {
@@ -79,6 +67,15 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
+  const [showAccountCodes, setShowAccountCodes] = useState(false);
+
+  const fiscalYearStart = `${fiscalYear}-01-01`;
+  const fiscalYearEnd = `${fiscalYear}-12-31`;
+  const isOutsideFiscalYear = (date: string) => date < fiscalYearStart || date > fiscalYearEnd;
+  const hasOutsideEntries = !loading && !error && data?.items.some((entry) => isOutsideFiscalYear(entry.transactionDate));
+  const showFullDates = !filters.startDate || !filters.endDate
+    || isOutsideFiscalYear(filters.startDate) || isOutsideFiscalYear(filters.endDate)
+    || hasOutsideEntries === true;
 
   useEffect(() => {
     let active = true;
@@ -236,41 +233,38 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
       {actionError && !editing && !deleteTarget ? <p className="error-banner" role="alert">{actionError}</p> : null}
 
       <div className="table-card report-card">
-        <div className="table-toolbar"><ReportFilters value={filters} onChange={handleFilterChange} /></div>
+        <div className="table-toolbar journal-book-toolbar">
+          <ReportFilters value={filters} onChange={handleFilterChange} />
+          <div className="journal-book-display-options">
+            <label className="journal-code-toggle">
+              <input type="checkbox" checked={showAccountCodes} onChange={(event) => setShowAccountCodes(event.target.checked)} />
+              <span>{t("journal_book.show_account_codes")}</span>
+            </label>
+            <JournalBookStatusLegend />
+          </div>
+        </div>
+        {showFullDates ? (
+          <div className="journal-book-year-warning" role="alert">
+            <p><strong>{t("journal_book.outside_fiscal_year_title")}</strong><span>{t("journal_book.outside_fiscal_year", { year: fiscalYear })}</span></p>
+            <button type="button" className="secondary-button" onClick={() => handleFilterChange({ ...filters, startDate: fiscalYearStart, endDate: fiscalYearEnd })}>{t("journal_book.reset_fiscal_year")}</button>
+          </div>
+        ) : null}
         {error ? <p className="error-banner" role="alert">{t("journal_book.load_error", { error })}</p> : null}
         {loading ? <p className="report-message" role="status">{t("reports.loading")}</p> : null}
         {!loading && !error && data?.items.length === 0 ? <p className="report-message">{t("journal_book.empty")}</p> : null}
         {!loading && !error && data && data.items.length > 0 ? (
-          <div className="table-scroll">
-            <table className="journal-book-table">
-              <thead><tr><th>{t("journal_book.columns.date")}</th><th>{t("journal_book.columns.description")}</th><th>{t("common.debit")}</th><th>{t("common.credit")}</th><th>{t("journal_book.columns.status")}</th><th>{t("journal_book.columns.actions")}</th></tr></thead>
-              <tbody>
-                {data.items.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="report-date">{entry.transactionDate}</td>
-                    <td><strong>{entry.description}</strong><small className="entry-reference">{entry.id.slice(0, 8)}</small></td>
-                    <td><SideLines lines={entry.lines.filter((line) => line.side === "debit")} /></td>
-                    <td><SideLines lines={entry.lines.filter((line) => line.side === "credit")} /></td>
-                    <td><span className={`state report-status ${entry.status}`}>{t(`reports.status.${entry.status}`)}</span></td>
-                    <td>
-                      {entry.status === "posted" ? (
-                        <div className="journal-row-actions">
-                          {entry.sourceType === "fixed_asset_depreciation" || entry.sourceType === "inventory_adjustment"
-                            ? <span className="closing-entry-repost-note">{t("journal_book.actions.closing_repost")}</span>
-                            : <button type="button" onClick={() => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}>{t("journal_book.actions.edit")}</button>}
-                          <button type="button" className="danger" onClick={() => { setActionError(null); setActionMessage(null); setDeleteTarget(entry); }}>{t("journal_book.actions.delete")}</button>
-                        </div>
-                      ) : entry.status === "draft" ? <div className="journal-row-actions">
-                        <button type="button" disabled={actionPending || !onResumeDraft} onClick={()=>onResumeDraft?.(entry.id)}>{t("journal_book.draft_resume")}</button>
-                        <button type="button" disabled={actionPending} onClick={()=>void actOnDraft(entry,false)}>{t("journal_book.draft_post")}</button>
-                        <button type="button" className="danger" disabled={actionPending} onClick={()=>void actOnDraft(entry,true)}>{t("common.delete")}</button>
-                      </div> : <span className="no-row-actions" aria-label={t("journal_book.actions.unavailable")}>—</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <JournalBookTable
+            entries={data.items}
+            fiscalYear={fiscalYear}
+            showFullDates={showFullDates}
+            showAccountCodes={showAccountCodes}
+            actionPending={actionPending}
+            onEdit={(entry) => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}
+            onDelete={(entry) => { setActionError(null); setActionMessage(null); setDeleteTarget(entry); }}
+            onResumeDraft={onResumeDraft}
+            onPostDraft={(entry) => void actOnDraft(entry, false)}
+            onDeleteDraft={(entry) => void actOnDraft(entry, true)}
+          />
         ) : null}
         {data ? <ReportPagination limit={data.limit} offset={data.offset} total={data.total} onPageChange={handlePageChange} /> : null}
       </div>

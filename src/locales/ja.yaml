@@ -332,6 +332,12 @@ reports:
     next: 次へ
 
 journal_book:
+  show_account_codes: 科目番号を表示
+  date_year: "{year}年"
+  date_full: 年月日
+  outside_fiscal_year_title: 選択年度外を参照しています
+  outside_fiscal_year: "検索範囲が{year}年度（1月1日〜12月31日）に収まっていません。取引日は年を含めて表示します。"
+  reset_fiscal_year: 選択年度の範囲に戻す
   draft_resume: 下書きを再開
   draft_post: 下書きを確定
   draft_delete_confirm: この下書きと証憑を削除しますか？この操作は取り消せません。

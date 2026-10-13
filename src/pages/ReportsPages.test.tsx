@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GeneralLedgerPage } from "./GeneralLedgerPage";
@@ -131,6 +131,74 @@ afterEach(() => {
 });
 
 describe("report pages", () => {
+  it("年度内の日付を月日で表示し、科目番号を必要なときだけ表示できる", async () => {
+    const user = userEvent.setup();
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    const row = (await screen.findByText("現金売上")).closest("tr")!;
+    const date = within(row).getByText("08/13");
+    expect(date).toHaveAttribute("datetime", "2026-08-13");
+    expect(date).toHaveAttribute("aria-label", "2026-08-13");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(row).queryByText("1000")).not.toBeInTheDocument();
+    expect(within(row).queryByText("4000")).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole("checkbox", { name: "journal_book.show_account_codes" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(within(row).getByText("1000")).toBeVisible();
+    expect(within(row).getByText("4000")).toBeVisible();
+    await user.click(toggle);
+    expect(within(row).queryByText("1000")).not.toBeInTheDocument();
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["reports.filters.start_date", "2025-12-31"],
+    ["reports.filters.end_date", "2027-01-01"],
+    ["reports.filters.start_date", "2027-01-01"],
+    ["reports.filters.end_date", "2025-12-31"],
+    ["reports.filters.start_date", ""],
+    ["reports.filters.end_date", ""]
+  ])("年度外や無期限の検索を警告し年付き日付へ切り替える: %s %s", async (label, value) => {
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    expect(screen.getByRole("alert")).toHaveTextContent("journal_book.outside_fiscal_year");
+    const row = (await screen.findByText("現金売上")).closest("tr")!;
+    expect(within(row).getByText("2026-08-13")).toHaveAttribute("datetime", "2026-08-13");
+  });
+
+  it("年度の検索範囲へ戻しても摘要検索と状態を維持する", async () => {
+    const user = userEvent.setup();
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+    await user.type(screen.getByLabelText("reports.filters.search"), "売上");
+    await user.selectOptions(screen.getByLabelText("reports.filters.status"), "posted");
+    fireEvent.change(screen.getByLabelText("reports.filters.start_date"), { target: { value: "2025-01-01" } });
+    await user.click(screen.getByRole("button", { name: "journal_book.reset_fiscal_year" }));
+    await screen.findByText("08/13");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocks.listJournalBook).toHaveBeenLastCalledWith("book-1", expect.objectContaining({
+      startDate: "2026-01-01", endDate: "2026-12-31", query: "売上", status: "posted", offset: 0
+    }));
+  });
+
+  it("取得した仕訳に別年度の日付があれば年を省略しない", async () => {
+    mocks.listJournalBook.mockResolvedValue({ ...journalPage, items: [{ ...journalPage.items[0], transactionDate: "2025-12-31" }] });
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    const row = (await screen.findByText("現金売上")).closest("tr")!;
+    expect(within(row).getByText("2025-12-31")).toHaveAttribute("datetime", "2025-12-31");
+    expect(screen.getByRole("alert")).toHaveTextContent("journal_book.outside_fiscal_year");
+  });
+
+  it("状態と操作のアイコンには読み上げ名と説明がある", async () => {
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    const row = (await screen.findByText("現金売上")).closest("tr")!;
+    expect(within(row).getByRole("img", { name: "reports.status.posted" })).toHaveAttribute("title", "reports.status.posted");
+    expect(within(row).getByRole("button", { name: "journal_book.actions.edit" })).toHaveAttribute("title", "journal_book.actions.edit");
+    expect(within(row).getByRole("button", { name: "journal_book.actions.delete" })).toHaveAttribute("title", "journal_book.actions.delete");
+  });
+
   it("下書きを再開して確定できる", async () => {
     const resume=vi.fn();const user=userEvent.setup();
     mocks.listJournalBook.mockResolvedValue({...journalPage,items:[{...journalPage.items[0],status:"draft"}]});
@@ -256,7 +324,9 @@ describe("report pages", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     for (const row of rows) {
       expect(within(row).queryByRole("button", { name: "journal_book.actions.edit" })).not.toBeInTheDocument();
-      expect(within(row).getByText("journal_book.actions.closing_repost")).toBeInTheDocument();
+      const note = within(row).getByRole("img", { name: "journal_book.actions.closing_repost" });
+      expect(note).toHaveAttribute("title", "journal_book.actions.closing_repost");
+      expect(note).toHaveAttribute("tabindex", "0");
       expect(within(row).getByRole("button", { name: "journal_book.actions.delete" })).toBeInTheDocument();
     }
   });
