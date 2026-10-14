@@ -21,7 +21,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../i18n/context", () => ({
-  useI18n: () => ({ locale: "ja", setLocale: mocks.setLocale, t: (key: string) => key })
+  useI18n: () => ({ locale: "ja", setLocale: mocks.setLocale, t: (key: string, params?: Record<string, string | number>) => {
+    if (key === "settings.backup.last_error") return `${key}: ${params?.error ?? ""}`;
+    if (key === "settings.backup.last_success") return `${key}: ${params?.date ?? ""}`;
+    return key;
+  } })
 }));
 
 vi.mock("../lib/tauri", () => ({
@@ -76,7 +80,7 @@ beforeEach(() => {
 describe("SettingsPage", () => {
   it("updates live backup runtime status while preserving unsaved settings", async () => {
     const initialSettings = {
-      enabled: true,
+      enabled: false,
       intervalMinutes: 60,
       retentionCount: 10,
       destinationDirectory: "C:\\Users\\test\\Backups",
@@ -98,15 +102,49 @@ describe("SettingsPage", () => {
       error: "scheduler IPC failed"
     }} />);
 
-    expect(enabled).not.toBeChecked();
+    expect(enabled).toBeChecked();
     expect(screen.getByRole("combobox", { name: "settings.backup.retention_count" })).toHaveValue("20");
-    expect(await screen.findByText("settings.backup.last_error")).toBeInTheDocument();
-    expect(screen.getByText("scheduler IPC failed")).toBeInTheDocument();
+    expect(await screen.findByText(/settings\.backup\.last_error/)).toBeInTheDocument();
+    expect(screen.getByText(/scheduler IPC failed/)).toBeInTheDocument();
+    expect(screen.queryByText("settings.backup.never_run")).not.toBeInTheDocument();
+    expect(screen.getByText(/^settings\.backup\.last_success:/)).toBeInTheDocument();
+    await waitFor(() => expect(mocks.listAutomaticBackups.mock.calls.length).toBeGreaterThanOrEqual(3));
+  });
+
+  it("preserves edits when the initial backup settings request resolves late", async () => {
+    const initialSettings = {
+      enabled: true,
+      intervalMinutes: 60,
+      retentionCount: 10,
+      destinationDirectory: "C:\\Users\\test\\Backups",
+      lastBackupAt: null,
+      lastError: null
+    };
+    let resolveSettings!: (value: typeof initialSettings) => void;
+    mocks.getAutomaticBackupSettings.mockReturnValueOnce(new Promise((resolve) => { resolveSettings = resolve; }));
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" backupStatus={{ settings: initialSettings, error: null }} />);
+
+    const enabled = await screen.findByRole("checkbox", { name: "settings.backup.automatic_enabled" });
+    await user.click(enabled);
+    await user.selectOptions(screen.getByRole("combobox", { name: "settings.backup.retention_count" }), "20");
+
+    resolveSettings(initialSettings);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "settings.backup.retention_count" })).toHaveValue("20"));
+    expect(enabled).not.toBeChecked();
   });
 
   it("requests a scheduler check after saving automatic backup settings", async () => {
     const refresh = vi.fn();
     window.addEventListener("ebi-kaikei:automatic-backup-refresh", refresh);
+    mocks.saveAutomaticBackupSettings.mockResolvedValue({
+      enabled: false,
+      intervalMinutes: 60,
+      retentionCount: 10,
+      destinationDirectory: "C:\\Users\\test\\Backups",
+      lastBackupAt: null,
+      lastError: null
+    });
     const user = userEvent.setup();
     render(<SettingsPage bookId="book-business-income" />);
     await screen.findByRole("checkbox", { name: "settings.backup.automatic_enabled" });

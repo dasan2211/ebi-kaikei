@@ -198,7 +198,7 @@ describe("App", () => {
     });
     render(<App />);
 
-    expect(await screen.findByText("Playwright isolated profile")).toBeInTheDocument();
+    expect(await screen.findByTestId("test-profile-banner")).toHaveTextContent("Playwright isolated profile");
     expect(screen.getByText("C:\\Users\\test\\fixture.sqlite")).toBeInTheDocument();
   });
 
@@ -208,6 +208,23 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+  });
+
+  it("routes the global backup settings action through the unsaved-entry guard", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<App />);
+    const navigation = await screen.findByRole("navigation", { name: "主要メニュー" });
+    await user.click(within(navigation).getByRole("button", { name: "仕訳を入力" }));
+    await user.type(screen.getByPlaceholderText("取引の内容を入力"), "未保存の仕訳");
+
+    await user.click(screen.getByRole("button", { name: "バックアップ設定を開く" }));
+    expect(confirm).toHaveBeenCalledWith("保存していない仕訳の変更を破棄しますか？");
+    expect(screen.queryByRole("heading", { name: "バックアップと復元" })).not.toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "バックアップ設定を開く" }));
+    expect(await screen.findByRole("heading", { name: "バックアップと復元" })).toBeInTheDocument();
   });
 
   it("初回セットアップでは言語選択を必須にする", async () => {
@@ -379,6 +396,32 @@ describe("App", () => {
     await waitFor(() => expect(mocks.setActiveBook).toHaveBeenCalledWith("book-miscellaneous-income"));
     await user.click(screen.getByRole("button", { name: "次年度へ" }));
     expect(screen.getByText("2027年度（令和9年度）")).toBeInTheDocument();
+  });
+
+  it("allows the intentional reload after a successful restore without cancelling beforeunload", async () => {
+    const backup = { fileName: "successful-restore.sqlite", createdAt: "2026-08-13T00:00:00Z", sizeBytes: 1024 };
+    mocks.listBackups.mockResolvedValueOnce([backup]);
+    mocks.restoreBackup.mockResolvedValueOnce({ restoredFileName: backup.fileName, safetyBackupFileName: "before-restore.sqlite" });
+    let unloadWasCancelled: boolean | null = null;
+    const reload = vi.fn(() => {
+      const exit = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(exit);
+      unloadWasCancelled = exit.defaultPrevented;
+    });
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: "設定・バックアップを開く" }));
+      await user.click(await screen.findByRole("button", { name: "この状態へ復元" }));
+
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      expect(unloadWasCancelled).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("設定から現在の帳簿の仕訳だけを指定範囲で削除する", async () => {

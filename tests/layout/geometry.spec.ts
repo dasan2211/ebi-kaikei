@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { inspectLayout } from "./geometry";
 
+test("inspects global notices outside the app panel", async ({ page }) => {
+  await page.setContent('<aside class="app-backup-status"><button style="height:36px;width:24px;overflow:hidden">Review backup settings</button></aside><main class="app-shell"></main>');
+  expect((await inspectLayout(page)).some(issue => issue.kind.includes("button"))).toBe(true);
+});
+
 test("detects crushed buttons, overflowing labels, and overlapping controls", async ({ page }) => {
   await page.setContent('<div data-layout-test style="width:300px"><button style="width:16px;height:16px;padding:0">×</button><button style="width:40px;white-space:nowrap">Reset all filters</button><div style="position:relative;height:50px"><button style="position:absolute;left:0">First</button><button style="position:absolute;left:10px">Second</button></div></div>');
   const kinds = (await inspectLayout(page)).map(issue => issue.kind);
