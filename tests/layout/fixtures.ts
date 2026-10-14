@@ -60,6 +60,8 @@ export type LayoutFixtureOptions = {
   setupCompleted?: boolean;
   theme?: "light" | "dark";
   fontFamily?: "gothic" | "mincho";
+  testProfile?: string;
+  backupError?: string;
 };
 
 type LayoutFixturePayload = {
@@ -76,6 +78,7 @@ type LayoutFixturePayload = {
   attachments: Attachment[];
   backups: BackupFile[];
   automaticBackupSettings: AutomaticBackupSettings;
+  testProfile?: string;
   taxSummary: TaxSummary;
   csvImportPreview: CsvImportPreview;
 };
@@ -290,6 +293,8 @@ export async function installLayoutFixtures(
   options: LayoutFixtureOptions
 ): Promise<void> {
   const fixture = createFixture(options.locale);
+  fixture.testProfile = options.testProfile;
+  fixture.automaticBackupSettings.lastError = options.backupError ?? null;
   fixture.setupStatus = {
     ...fixture.setupStatus,
     completed: options.setupCompleted ?? true,
@@ -570,7 +575,7 @@ export async function installLayoutFixtures(
           case "set_accounting_period":
             return { bookId: String(args.bookId ?? bookState.activeBookId), fiscalYear: typeof args.fiscalYear === "number" ? args.fiscalYear : appFixture.fiscalYear, isClosed: Boolean(args.isClosed) } satisfies AccountingPeriod;
           case "get_database_info":
-            return { path: "[layout fixture database]", fileName: "ebi-kaikei-layout-fixture.sqlite", sizeBytes: 2_097_152 } satisfies DatabaseInfo;
+            return { path: appFixture.testProfile ? `C:\\Users\\layout-fixture\\Accounting test data\\test-profiles\\${appFixture.testProfile}\\accounting.sqlite` : "[layout fixture database]", fileName: "ebi-kaikei-layout-fixture.sqlite", sizeBytes: 2_097_152, testProfile: appFixture.testProfile ?? null } satisfies DatabaseInfo;
           case "list_backups":
           case "list_automatic_backups":
             return appFixture.backups;

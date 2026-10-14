@@ -610,6 +610,25 @@ fn ensure_active_book_for_connection(connection: &Connection, book_id: &str) -> 
     Ok(())
 }
 
+pub fn validate_import_source_id(
+    connection: &Connection,
+    book_id: &str,
+    source_id: &str,
+) -> AppResult<()> {
+    let duplicate: i64 = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM journal_entries
+         WHERE book_id = ?1 AND (id = ?2 OR (source_type = 'csv_import' AND source_id = ?2)))",
+        params![book_id, source_id],
+        |row| row.get(0),
+    )?;
+    if duplicate != 0 {
+        return Err(AppError::Validation(format!(
+            "CSV entry {source_id} has already been imported or exists in this book"
+        )));
+    }
+    Ok(())
+}
+
 pub fn save_imported_drafts(
     connection: &mut Connection,
     book_id: &str,
@@ -633,17 +652,7 @@ pub fn save_imported_drafts(
     let mut ids = Vec::with_capacity(entries.len());
     let now = Utc::now().to_rfc3339();
     for (source_id, entry) in entries {
-        let duplicate: i64 = transaction.query_row(
-            "SELECT COUNT(*) FROM journal_entries
-             WHERE book_id = ?1 AND source_type = 'csv_import' AND source_id = ?2",
-            params![book_id, source_id],
-            |row| row.get(0),
-        )?;
-        if duplicate != 0 {
-            return Err(AppError::Validation(format!(
-                "CSV entry {source_id} has already been imported"
-            )));
-        }
+        validate_import_source_id(&transaction, book_id, source_id)?;
         for line in &entry.lines {
             let account_exists: i64 = transaction.query_row(
                 "SELECT COUNT(*) FROM book_accounts

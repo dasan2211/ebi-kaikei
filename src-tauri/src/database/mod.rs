@@ -16,6 +16,7 @@ pub const LATEST_SCHEMA_VERSION: i64 = 17;
 pub struct Database {
     pub connection: SharedConnection,
     pub path: PathBuf,
+    pub test_profile: Option<String>,
     pub csv_selection: Arc<Mutex<Option<crate::application::native_files::SelectedCsv>>>,
 }
 
@@ -24,8 +25,14 @@ impl Database {
         Self {
             connection: SharedConnection::new(connection),
             path,
+            test_profile: None,
             csv_selection: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn with_test_profile(mut self, test_profile: Option<String>) -> Self {
+        self.test_profile = test_profile;
+        self
     }
 }
 

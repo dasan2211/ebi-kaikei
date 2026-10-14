@@ -9,6 +9,19 @@ language:
   ja: 日本語
   en: English
 
+app:
+  test_profile:
+    title: テスト用データベース
+    label: "テストプロファイル: {name}"
+  backup:
+    title: 自動バックアップの状態
+    checking: 自動バックアップの状態を確認しています…
+    enabled: 自動バックアップは有効です
+    disabled: 自動バックアップは無効です
+    last_success: "最終成功: {date}"
+    error: "自動バックアップのエラー: {error}"
+    open_settings: バックアップ設定を開く
+
 books:
   label: 帳簿
   loading: 帳簿を読み込んでいます…
@@ -271,6 +284,8 @@ journal:
   balanced: 貸借一致
   difference: "差額 {amount}円"
   transaction_date: 取引日
+  fiscal_year_context: "選択年度: {year}年度"
+  date_outside_fiscal_year: "取引日 {date} は選択中の{year}年度外です。内容を確認してください。"
   description: 摘要
   date_placeholder: YYYY-MM-DD
   description_placeholder: 取引の内容を入力

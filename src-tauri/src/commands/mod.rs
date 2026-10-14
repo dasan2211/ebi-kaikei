@@ -833,8 +833,12 @@ pub async fn export_trial_balance_csv(
 #[tauri::command]
 pub async fn get_database_info(database: State<'_, Database>) -> Result<DatabaseInfo, String> {
     let database = database.inner().clone();
-    run_blocking(move || storage::database_info(&database.path).map_err(|error| error.to_string()))
-        .await
+    run_blocking(move || {
+        let mut info = storage::database_info(&database.path).map_err(|error| error.to_string())?;
+        info.test_profile = database.test_profile.clone();
+        Ok(info)
+    })
+    .await
 }
 
 #[tauri::command]

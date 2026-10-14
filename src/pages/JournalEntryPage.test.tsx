@@ -71,7 +71,7 @@ beforeEach(() => {
 describe("JournalEntryPage", () => {
   it.each([
     ["ja", "2025-12-31", "2026年度を選択中", "2025-12-31 は選択中の2026年度外です"],
-    ["en", "2026-02-01", "Selected fiscal year: 2026", "2026-02-01 is outside fiscal year 2025"]
+    ["en", "2026-02-01", "Selected fiscal year: 2025", "2026-02-01 is outside fiscal year 2025"]
   ] as const)("displays the selected year and warns without rewriting an out-of-year date (%s)", async (locale, enteredDate, yearContext, warning) => {
     testI18n.locale = locale;
     render(<JournalEntryPage bookId="book-business-income" fiscalYear={locale === "en" ? 2025 : 2026} />);

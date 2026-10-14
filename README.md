@@ -62,6 +62,16 @@ bun install --frozen-lockfile
 bun run tauri dev
 ```
 
+実利用の前に、通常の会計データと分離して試す場合は次を使います。
+
+```text
+bun run dev:test
+```
+
+`manual`というテストプロファイルで起動し、SQLite・証憑・バックアップの既定保存先とWebViewの設定を通常利用から分離します。画面上部にテスト利用中の表示とデータベースの保存先が出ます。テストデータは終了後も残るので、再起動して確認できます。別のプロファイル名を使う場合は `bun run tauri dev -- -- --test-profile sample` とします。
+
+同じ保存先を使うアプリの二重起動は、DBを開く前に拒否します。自動バックアップの状態・最終成功日時・失敗は各画面の上部で確認できます。自動バックアップは設定画面で有効にしてください。
+
 Viteの開発サーバーとRust側がビルドされ、EBI Kaikeiがデスクトップウィンドウとして起動します。通常は `bun run dev` を別ターミナルで実行する必要はありません。終了するときは、起動したターミナルで `Ctrl+C` を押します。
 
 初回起動時は、次の流れを確認できます。
@@ -83,6 +93,14 @@ Viteの開発サーバーとRust側がビルドされ、EBI Kaikeiがデスク�
 今回の改善範囲と検証結果は [docs/testing/project-improvements.tdd.md](docs/testing/project-improvements.tdd.md) にまとめています。
 
 ## テストとコードチェック
+
+Windowsでは、非表示の実WebView2とTauri IPCを使って保存・再起動・訂正・取消・証憑付き復元を検証できます。
+
+```text
+bun run test:native
+```
+
+固有のテストプロファイルを `test-results/native-smoke/` 内に作成し、通常の会計データにはアクセスしません。既存の同プロジェクトのViteを再利用し、検証で起動したアプリ・サーバーは終了時に停止します。結果とログは同ディレクトリに残ります。[実利用前の修正と検証記録](docs/testing/readiness.tdd.md)を参照してください。
 
 ボタンの潰れ、文字のはみ出し、操作領域の重なり、不自然な改行は実ブラウザで検証します。
 

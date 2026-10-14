@@ -7,4 +7,5 @@ pub mod initial_setup;
 pub mod journal_cleanup;
 pub mod native_files;
 pub mod performance_data;
+pub mod session;
 pub mod storage;

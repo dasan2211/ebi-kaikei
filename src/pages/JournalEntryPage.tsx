@@ -30,7 +30,7 @@ function amountOrZero(value: string): number {
   try { return parseYenInput(value); } catch { return 0; }
 }
 
-export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable", draftEntryId, onEditorStateChange }: { bookId: string; consumptionTaxStatus?: ConsumptionTaxStatus; draftEntryId?: string; onEditorStateChange?: (state:{dirty:boolean;saving:boolean})=>void }) {
+export function JournalEntryPage({ bookId, fiscalYear, consumptionTaxStatus = "taxable", draftEntryId, onEditorStateChange }: { bookId: string; fiscalYear?: number; consumptionTaxStatus?: ConsumptionTaxStatus; draftEntryId?: string; onEditorStateChange?: (state:{dirty:boolean;saving:boolean})=>void }) {
   const { locale, t } = useI18n();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
@@ -126,6 +126,7 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable", dra
   const saving = saveOperation !== "idle" || loadingDraft;
   const hasInput = Boolean(description.trim() || (mode === "simple" ? simpleAmount || simpleMemo : lines.some((line)=>line.amount || line.memo)));
   const dirty = hasInput && !currentSubmission;
+  const dateOutsideFiscalYear = fiscalYear !== undefined && isLocalDate(transactionDate) && transactionDate.slice(0, 4) !== String(fiscalYear);
   useEffect(()=>{
     if (loadedDraftRef.current && !loadingDraft) {
       setSavedSubmission({entryId:loadedDraftRef.current,fingerprint:formFingerprint,status:"draft"});
@@ -456,8 +457,9 @@ export function JournalEntryPage({ bookId, consumptionTaxStatus = "taxable", dra
           {templateMessage ? <p className={`template-message ${templateMessage.kind}`} role={templateMessage.kind === "error" ? "alert" : "status"}>{"raw" in templateMessage ? templateMessage.raw : t(templateMessage.key, templateMessage.params)}</p> : null}
         </section> : null}
         <div className="entry-header-fields">
-          <label><span>{t("journal.transaction_date")}</span><input ref={dateInputRef} type="date" value={transactionDate} onChange={(event) => setTransactionDate(event.target.value)} /></label>
+          <label className="entry-date-field"><span>{t("journal.transaction_date")}</span>{fiscalYear !== undefined ? <small className="entry-date-context">{t("journal.fiscal_year_context", { year: fiscalYear })}</small> : null}<input aria-label={t("journal.transaction_date")} ref={dateInputRef} type="date" value={transactionDate} onChange={(event) => setTransactionDate(event.target.value)} /></label>
           <label className="description-field"><span>{t(mode === "template" ? "journal.template.description_template" : "journal.description")}</span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t(mode === "template" ? "journal.template.description_placeholder" : "journal.description_placeholder")} /></label>
+          {dateOutsideFiscalYear ? <p className="journal-date-warning" role="alert">{t("journal.date_outside_fiscal_year", { date: transactionDate, year: fiscalYear })}</p> : null}
         </div>
 
         {mode === "simple" ? (

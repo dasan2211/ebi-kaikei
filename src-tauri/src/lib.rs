@@ -8,13 +8,37 @@ pub mod repository;
 use database::{open_database, Database};
 use tauri::Manager;
 
+fn report_startup_error(message: String) -> Box<dyn std::error::Error> {
+    let _ = rfd::MessageDialog::new()
+        .set_title("EBI Kaikei")
+        .set_description(&message)
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+    Box::new(std::io::Error::other(message))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    let window_configs = context.config().app.windows.clone();
+    for window in &mut context.config_mut().app.windows {
+        window.create = false;
+    }
+
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let app_data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&app_data_dir)?;
-            let database_path = app_data_dir.join("accounting.sqlite");
+            let options =
+                match application::session::SessionOptions::parse_args(std::env::args_os().skip(1))
+                {
+                    Ok(options) => options,
+                    Err(error) => return Err(report_startup_error(error.to_string())),
+                };
+            let session = match application::session::Session::acquire(&app_data_dir, &options) {
+                Ok(session) => session,
+                Err(error) => return Err(report_startup_error(error.to_string())),
+            };
+            let database_path = session.database_path();
             let mut recovery_connection = rusqlite::Connection::open(&database_path)?;
             application::backup::recover_pending_restore(&mut recovery_connection, &database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
@@ -23,7 +47,31 @@ pub fn run() {
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
             application::attachments::recover_deletions(&connection, &database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
-            app.manage(Database::new(connection, database_path));
+            let database = Database::new(connection, database_path)
+                .with_test_profile(session.test_profile().map(str::to_owned));
+            let mut windows_to_create = Vec::new();
+            for window_config in window_configs.into_iter().filter(|window| window.create) {
+                let data_directory = if session.test_profile().is_some() {
+                    match session.webview_directory(&window_config.label) {
+                        Ok(path) => Some(path),
+                        Err(error) => return Err(report_startup_error(error.to_string())),
+                    }
+                } else {
+                    None
+                };
+                windows_to_create.push((window_config, data_directory));
+            }
+            app.manage(session);
+            app.manage(database);
+
+            for (window_config, data_directory) in windows_to_create {
+                let mut builder =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+                if let Some(data_directory) = data_directory {
+                    builder = builder.data_directory(data_directory);
+                }
+                builder.build()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -92,6 +140,6 @@ pub fn run() {
             commands::open_evidence_link,
             commands::delete_attachment
         ])
-        .run(tauri::generate_context!())
-        .expect("EBI Kaikeiの起動に失敗しました");
+        .run(context)
+        .unwrap_or_else(|error| eprintln!("EBI Kaikei failed to start or stopped: {error}"));
 }

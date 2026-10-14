@@ -2,6 +2,7 @@ export type DatabaseInfo = {
   path: string;
   fileName: string;
   sizeBytes: number;
+  testProfile?: string | null;
 };
 
 export type BackupFile = {
@@ -32,6 +33,11 @@ export type AutomaticBackupSettingsInput = Pick<
 
 export type AutomaticBackupRunResult = {
   backup: BackupFile | null;
+  error: string | null;
+};
+
+export type AutomaticBackupStatus = {
+  settings: AutomaticBackupSettings | null;
   error: string | null;
 };
 

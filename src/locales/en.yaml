@@ -9,6 +9,19 @@ language:
   ja: 日本語
   en: English
 
+app:
+  test_profile:
+    title: Test database profile
+    label: "Test profile: {name}"
+  backup:
+    title: Automatic backup status
+    checking: Checking automatic backup status…
+    enabled: Automatic backups are enabled
+    disabled: Automatic backups are disabled
+    last_success: "Last successful backup: {date}"
+    error: "Automatic backup error: {error}"
+    open_settings: Open backup settings
+
 books:
   label: Book
   loading: Loading books…
@@ -271,6 +284,8 @@ journal:
   balanced: Balanced
   difference: "Difference {amount} yen"
   transaction_date: Transaction date
+  fiscal_year_context: "Selected fiscal year: {year}"
+  date_outside_fiscal_year: "Transaction date {date} is outside selected fiscal year {year}. Please review it."
   description: Description
   date_placeholder: YYYY-MM-DD
   description_placeholder: Describe the transaction

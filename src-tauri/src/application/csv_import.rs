@@ -36,6 +36,9 @@ pub fn preview(
     csv_content: &str,
 ) -> AppResult<CsvImportPreview> {
     let entries = parse_and_validate(connection, book_id, csv_content)?;
+    for (source_id, _) in &entries {
+        journal_repository::validate_import_source_id(connection, book_id, source_id)?;
+    }
     preview_for(&entries)
 }
 

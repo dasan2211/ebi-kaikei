@@ -156,9 +156,24 @@ try {
   await app.call("update_draft_entry", { bookId, entryId: draftId, request: draft("Changed after backup", 654) });
   await app.call("delete_attachment", { bookId, attachmentId });
   assert.equal((await readdir(join(dataDirectory, "attachments"))).length, 0);
-  const restored = await app.call("restore_backup", { fileName: backupName });
-  assert.ok(restored.safetyBackupFileName);
-  await app.page.reload();
+  // Use the real settings flow so the post-restore reload and close guard are
+  // verified together, rather than bypassing React with a direct restore call.
+  await app.page.locator(".sidebar-foot").click();
+  const backupRow = app.page.locator(".backup-row").filter({ hasText: backupName });
+  await expect(backupRow).toBeVisible();
+  await app.page.evaluate(() => { window.__nativeRestoreMarker = true; });
+  const unexpectedDialogs = [];
+  const handleDialog = async (dialog) => {
+    if (dialog.type() !== "confirm") unexpectedDialogs.push(dialog.type());
+    await dialog.accept();
+  };
+  app.page.on("dialog", handleDialog);
+  await backupRow.getByRole("button").click();
+  await until(() => app.page.evaluate(() => !window.__nativeRestoreMarker));
+  app.page.off("dialog", handleDialog);
+  assert.deepEqual(unexpectedDialogs, [], "Successful restore must reload without a beforeunload prompt.");
+  const restoredBackups = await app.call("list_backups");
+  assert.ok(restoredBackups.some((backup) => backup.fileName !== backupName), "Restore must retain its safety snapshot.");
   assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 2);
   assert.equal((await app.call("get_draft_entry", { bookId, entryId: draftId })).description, "Native draft resume");
   assert.equal(hash(await readFile(join(dataDirectory, "attachments", attachmentName))), hash(pdf));

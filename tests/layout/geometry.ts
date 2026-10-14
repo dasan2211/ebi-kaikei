@@ -13,7 +13,7 @@ export async function inspectLayout(page: Page): Promise<LayoutIssue[]> {
     const tolerance = 2;
     const issues: LayoutIssue[] = [];
     const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')];
-    const roots = dialogs.length ? dialogs : [...document.querySelectorAll<HTMLElement>(".app-shell, .setup-page, [data-layout-test]")];
+    const roots = dialogs.length ? dialogs : [...document.querySelectorAll<HTMLElement>(".app-shell, .setup-page, .app-backup-status, .test-profile-banner, [data-layout-test]")];
     const visible = (element: Element) => {
       const style = getComputedStyle(element);
       const rect = element.getBoundingClientRect();

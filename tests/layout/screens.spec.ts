@@ -14,7 +14,9 @@ test.beforeEach(async ({ page }, info) => {
     locale: localeFor(info),
     setupCompleted: !info.title.includes("initial setup"),
     theme: info.title.includes("appearance") ? "dark" : "light",
-    fontFamily: info.title.includes("appearance") ? "mincho" : "gothic"
+    fontFamily: info.title.includes("appearance") ? "mincho" : "gothic",
+    testProfile: info.title.includes("profile") ? "manual-accounting-recovery-verification" : undefined,
+    backupError: info.title.includes("backup failure") ? "The backup storage is unavailable. Reconnect the external drive and review the selected backup destination." : undefined
   });
   await page.goto("/");
   await expect(page.locator(".app-shell, .setup-page").first()).toBeVisible();
@@ -222,5 +224,24 @@ test("initial setup language controls", async ({ page }, info) => {
   await checks.capture("initial-setup");
   await page.locator(".language-option").last().click();
   await checks.capture("selected-language");
+  checks.verify();
+});
+
+test("backup failure and test profile notices", async ({ page }, info) => {
+  const checks = audit(page, info);
+  await expect(page.locator(".test-profile-banner")).toBeVisible();
+  await expect(page.locator(".app-backup-status-error")).toBeVisible();
+  await checks.capture("global-profile-and-failure");
+  await navigate(page, localeFor(info), "journal");
+  await page.getByLabel(text(localeFor(info), "journal.transaction_date"), { exact: true }).fill("2025-12-31");
+  await expect(page.locator(".journal-date-warning")).toBeVisible();
+  await checks.capture("date-outside-selected-year");
+  checks.verify();
+});
+
+test("initial setup with test profile notice", async ({ page }, info) => {
+  await expect(page.locator(".test-profile-banner")).toBeVisible();
+  const checks = audit(page, info);
+  await checks.capture("setup-profile");
   checks.verify();
 });

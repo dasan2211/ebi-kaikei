@@ -8,6 +8,7 @@ pub struct DatabaseInfo {
     pub path: String,
     pub file_name: String,
     pub size_bytes: u64,
+    pub test_profile: Option<String>,
 }
 
 pub fn database_info(path: &Path) -> AppResult<DatabaseInfo> {
@@ -21,6 +22,7 @@ pub fn database_info(path: &Path) -> AppResult<DatabaseInfo> {
         path: path.to_string_lossy().into_owned(),
         file_name: file_name.to_owned(),
         size_bytes: metadata.len(),
+        test_profile: None,
     })
 }
 

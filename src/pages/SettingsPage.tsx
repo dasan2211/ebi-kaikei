@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/context";
 import { getAccountingPeriod,setAccountingPeriod,type AccountingPeriod } from "../lib/tauri";
 import { getStoredFontFamily, saveFontFamily } from "../lib/font-family";
 import { todayLocalDate } from "../lib/local-date";
 import { formatYen } from "../lib/money";
 import { getStoredThemePreference, saveThemePreference } from "../lib/theme";
+import { requestAutomaticBackupRefresh } from "../lib/automatic-backup";
 import {
   createBackup,
   getAutomaticBackupSettings,
@@ -18,7 +19,7 @@ import {
   saveAutomaticBackupSettings,
   selectBackupDirectory
 } from "../lib/tauri";
-import type { AutomaticBackupSettings, BackupFile, CsvImportPreview, DatabaseInfo, FontFamily, JournalDeletionResult, JournalDeletionScope, ThemePreference } from "../types/settings";
+import type { AutomaticBackupSettings, AutomaticBackupSettingsInput, AutomaticBackupStatus, BackupFile, CsvImportPreview, DatabaseInfo, FontFamily, JournalDeletionResult, JournalDeletionScope, ThemePreference } from "../types/settings";
 import type { Book, ConsumptionTaxStatus } from "../types/book";
 
 
@@ -38,6 +39,16 @@ function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+function editableBackupSettings(settings: AutomaticBackupSettings | null | undefined): AutomaticBackupSettingsInput | null {
+  if (!settings) return null;
+  return {
+    enabled: settings.enabled,
+    intervalMinutes: settings.intervalMinutes,
+    retentionCount: settings.retentionCount,
+    destinationDirectory: settings.destinationDirectory
+  };
+}
+
 type Props = {
   bookId: string;
   fiscalYear?: number;
@@ -50,9 +61,10 @@ type Props = {
   onConsumptionTaxStatusChange?: (status: ConsumptionTaxStatus) => Promise<void>;
   onRestoreBusyChange?: (isBusy: boolean) => void;
   onDatabaseRestored?: () => void;
+  backupStatus?: AutomaticBackupStatus | null;
 };
 
-export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slice(0, 4)), books = [], activeBookId = bookId, onBookCreate, onBookDelete, onJournalEntriesDelete, consumptionTaxStatus = "taxable", onConsumptionTaxStatusChange, onRestoreBusyChange, onDatabaseRestored }: Props) {
+export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slice(0, 4)), books = [], activeBookId = bookId, onBookCreate, onBookDelete, onJournalEntriesDelete, consumptionTaxStatus = "taxable", onConsumptionTaxStatusChange, onRestoreBusyChange, onDatabaseRestored, backupStatus = null }: Props) {
   const { locale, setLocale, t } = useI18n();
   const [database, setDatabase] = useState<DatabaseInfo | null>(null);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
@@ -64,8 +76,12 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState<string | null>(null);
   const [isRestoringDatabase, setIsRestoringDatabase] = useState(false);
-  const [automaticBackup, setAutomaticBackup] = useState<AutomaticBackupSettings | null>(null);
+  const [automaticBackup, setAutomaticBackup] = useState<AutomaticBackupSettingsInput | null>(() => editableBackupSettings(backupStatus?.settings));
   const [automaticBackupBusy, setAutomaticBackupBusy] = useState(false);
+  const editableAutomaticBackup = automaticBackup ?? editableBackupSettings(backupStatus?.settings);
+  const runtimeLastBackupAt = backupStatus?.settings?.lastBackupAt ?? null;
+  const runtimeBackupError = backupStatus?.error ?? null;
+  const automaticHistoryRequest = useRef(0);
   const [importFileName, setImportFileName] = useState("");
   const [importToken, setImportToken] = useState("");
   const [loadedPeriod,setPeriod]=useState<AccountingPeriod|null>(null);
@@ -105,6 +121,12 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [journalDeletionError, setJournalDeletionError] = useState<string | null>(null);
   const [journalDeletionMessage, setJournalDeletionMessage] = useState<string | null>(null);
 
+  const refreshAutomaticBackups = useCallback(async () => {
+    const requestId = ++automaticHistoryRequest.current;
+    const items = await listAutomaticBackups();
+    if (requestId === automaticHistoryRequest.current) setAutomaticBackups(items);
+  }, []);
+
   useEffect(() => {
     let active = true;
     getDatabaseInfo()
@@ -113,14 +135,18 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
     listBackups()
       .then((items) => { if (active) setBackups(items); })
       .catch((reason: unknown) => { if (active) setBackupError(errorText(reason)); });
-    listAutomaticBackups()
-      .then((items) => { if (active) setAutomaticBackups(items); })
+    refreshAutomaticBackups()
       .catch((reason: unknown) => { if (active) setBackupError(errorText(reason)); });
     getAutomaticBackupSettings()
-      .then((settings) => { if (active) setAutomaticBackup(settings); })
+      .then((settings) => { if (active) setAutomaticBackup((current) => current ?? editableBackupSettings(settings)); })
       .catch((reason: unknown) => { if (active) setBackupError(errorText(reason)); });
-    return () => { active = false; };
-  }, []);
+    return () => { active = false; automaticHistoryRequest.current += 1; };
+  }, [refreshAutomaticBackups]);
+
+  useEffect(() => {
+    if (!backupStatus) return;
+    void refreshAutomaticBackups().catch((reason: unknown) => setBackupError(errorText(reason)));
+  }, [backupStatus, refreshAutomaticBackups]);
 
   async function handleReveal() {
     setRevealing(true);
@@ -178,13 +204,13 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   }
 
   async function handleChooseBackupDestination() {
-    if (!automaticBackup) return;
+    if (!editableAutomaticBackup) return;
     setAutomaticBackupBusy(true);
     setBackupError(null);
     try {
-      const destination = await selectBackupDirectory(automaticBackup.destinationDirectory);
+      const destination = await selectBackupDirectory(editableAutomaticBackup.destinationDirectory);
       if (destination) {
-        setAutomaticBackup((current) => current ? { ...current, destinationDirectory: destination } : current);
+        setAutomaticBackup((current) => ({ ...(current ?? editableAutomaticBackup), destinationDirectory: destination }));
       }
     } catch (reason) {
       setBackupError(errorText(reason));
@@ -194,20 +220,16 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   }
 
   async function handleSaveAutomaticBackup() {
-    if (!automaticBackup) return;
+    if (!editableAutomaticBackup) return;
     setAutomaticBackupBusy(true);
     setBackupError(null);
     setBackupMessage(null);
     try {
-      const saved = await saveAutomaticBackupSettings({
-        enabled: automaticBackup.enabled,
-        intervalMinutes: automaticBackup.intervalMinutes,
-        retentionCount: automaticBackup.retentionCount,
-        destinationDirectory: automaticBackup.destinationDirectory
-      });
-      setAutomaticBackup(saved);
+      const saved = await saveAutomaticBackupSettings(editableAutomaticBackup);
+      setAutomaticBackup(editableBackupSettings(saved));
+      requestAutomaticBackupRefresh();
       setBackups(await listBackups());
-      setAutomaticBackups(await listAutomaticBackups());
+      await refreshAutomaticBackups();
       setBackupMessage(t("settings.backup.automatic_saved"));
     } catch (reason) {
       setBackupError(errorText(reason));
@@ -550,38 +572,38 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
             <span className="settings-glyph" aria-hidden="true">BK</span>
             <div><p>{t("settings.backup.kicker")}</p><h2>{t("settings.backup.title")}</h2><small>{t("settings.backup.description")}</small></div>
           </header>
-          {!automaticBackup && !backupError ? <p className="settings-loading" role="status">{t("settings.backup.loading_automatic")}</p> : null}
-          {automaticBackup ? (
+          {!editableAutomaticBackup && !backupError ? <p className="settings-loading" role="status">{t("settings.backup.loading_automatic")}</p> : null}
+          {editableAutomaticBackup ? (
             <div className="automatic-backup-settings">
               <div className="automatic-backup-heading">
                 <div><strong>{t("settings.backup.automatic_title")}</strong><small>{t("settings.backup.automatic_description")}</small></div>
                 <label className="automatic-backup-toggle">
-                  <input type="checkbox" aria-label={t("settings.backup.automatic_enabled")} checked={automaticBackup.enabled} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...automaticBackup, enabled: event.target.checked })} />
-                  <span>{t(automaticBackup.enabled ? "settings.backup.enabled" : "settings.backup.disabled")}</span>
+                  <input type="checkbox" aria-label={t("settings.backup.automatic_enabled")} checked={editableAutomaticBackup.enabled} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...editableAutomaticBackup, enabled: event.target.checked })} />
+                  <span>{t(editableAutomaticBackup.enabled ? "settings.backup.enabled" : "settings.backup.disabled")}</span>
                 </label>
               </div>
               <div className="automatic-backup-fields">
                 <label>
                   <span>{t("settings.backup.interval")}</span>
-                  <select aria-label={t("settings.backup.interval")} value={automaticBackup.intervalMinutes} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...automaticBackup, intervalMinutes: Number(event.target.value) })}>
+                  <select aria-label={t("settings.backup.interval")} value={editableAutomaticBackup.intervalMinutes} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...editableAutomaticBackup, intervalMinutes: Number(event.target.value) })}>
                     {[15, 30, 60, 180, 360, 720, 1440].map((minutes) => <option key={minutes} value={minutes}>{t(`settings.backup.interval_${minutes}`)}</option>)}
                   </select>
                 </label>
                 <label>
                   <span>{t("settings.backup.retention_count")}</span>
-                  <select aria-label={t("settings.backup.retention_count")} value={automaticBackup.retentionCount} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...automaticBackup, retentionCount: Number(event.target.value) })}>
+                  <select aria-label={t("settings.backup.retention_count")} value={editableAutomaticBackup.retentionCount} disabled={automaticBackupBusy} onChange={(event) => setAutomaticBackup({ ...editableAutomaticBackup, retentionCount: Number(event.target.value) })}>
                     {[1, 3, 5, 10, 20, 30, 50, 100].map((count) => <option key={count} value={count}>{t("settings.backup.retention_option", { count })}</option>)}
                   </select>
                 </label>
               </div>
               <div className="backup-destination-row">
-                <div><span>{t("settings.backup.destination")}</span><code>{automaticBackup.destinationDirectory}</code></div>
+                <div><span>{t("settings.backup.destination")}</span><code>{editableAutomaticBackup.destinationDirectory}</code></div>
                 <button className="secondary-button" type="button" disabled={automaticBackupBusy} onClick={handleChooseBackupDestination}>{t("settings.backup.choose_destination")}</button>
               </div>
               <div className="automatic-backup-footer">
                 <div>
-                  {automaticBackup.lastBackupAt ? <small>{t("settings.backup.last_success", { date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(automaticBackup.lastBackupAt)) })}</small> : <small>{t("settings.backup.never_run")}</small>}
-                  {automaticBackup.lastError ? <small className="automatic-backup-error">{t("settings.backup.last_error", { error: automaticBackup.lastError })}</small> : null}
+                  {backupStatus ? runtimeLastBackupAt ? <small>{t("settings.backup.last_success", { date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(runtimeLastBackupAt)) })}</small> : <small>{t("settings.backup.never_run")}</small> : <small>{t("settings.backup.loading_automatic")}</small>}
+                  {runtimeBackupError ? <small className="automatic-backup-error" role="alert">{t("settings.backup.last_error", { error: runtimeBackupError })}</small> : null}
                 </div>
                 <button className="primary-button" type="button" disabled={automaticBackupBusy} onClick={handleSaveAutomaticBackup}>{t(automaticBackupBusy ? "settings.backup.saving_automatic" : "settings.backup.save_automatic")}</button>
               </div>
