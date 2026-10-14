@@ -84,6 +84,17 @@ Viteの開発サーバーとRust側がビルドされ、EBI Kaikeiがデスク�
 
 ## テストとコードチェック
 
+ボタンの潰れ、文字のはみ出し、操作領域の重なり、不自然な改行は実ブラウザで検証します。
+
+```text
+bunx playwright install chromium
+bun run test:layout
+```
+
+日本語・英語の主要画面とダイアログを、最小幅960pxから1440pxまで確認します。テスト用データを使うため、保存済みの会計データにはアクセスしません。起動済みのViteを再利用し、テストが起動したサーバーと非表示ブラウザは終了時に停止します。失敗時の寸法と画像は `test-results/` に保存されます。
+
+一部だけ確認する場合は、例えば `bun run test:layout --project=en-960 --grep "template journal"` を使えます。検証内容の詳細は [レイアウト回帰テスト](docs/testing/layout-regression.md) を参照してください。
+
 フロントエンドの単体・コンポーネントテストを実行します。
 
 ```text
