@@ -1,0 +1,12 @@
+{
+  "build": { "beforeDevCommand": null },
+  "app": {
+    "security": {
+      "capabilities": [{ "identifier": "native-smoke", "windows": ["main"], "permissions": ["core:default", "core:window:allow-close"] }]
+    },
+    "windows": [{
+      "label": "main", "title": "EBI Kaikei", "visible": false,
+      "width": 1280, "height": 820, "minWidth": 960, "minHeight": 680
+    }]
+  }
+}

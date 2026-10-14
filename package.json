@@ -6,10 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:test": "tauri dev -- -- --test-profile manual",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
     "test:layout": "playwright test",
+    "test:native": "node tests/native/smoke.mjs",
     "test:coverage": "vitest run --coverage",
     "tauri": "tauri"
   },
