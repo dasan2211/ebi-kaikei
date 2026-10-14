@@ -122,6 +122,83 @@ fn exported_journal_csv_can_be_imported_into_another_book() {
     assert_eq!(result.imported_line_count, 2);
 }
 
+fn export_all(connection: &rusqlite::Connection) -> String {
+    csv_export::journal_book(
+        connection,
+        BUSINESS_BOOK_ID,
+        &ReportPageRequest {
+            start_date: None,
+            end_date: None,
+            status: None,
+            query: None,
+            limit: None,
+            offset: None,
+        },
+    )
+    .expect("export all entries")
+    .content
+}
+
+fn seed_manual_entry(connection: &mut rusqlite::Connection) -> String {
+    journal_repository::save_draft(
+        connection,
+        BUSINESS_BOOK_ID,
+        &DraftJournalEntry {
+            transaction_date: "2026-08-13".into(),
+            description: "Existing manual entry".into(),
+            lines: vec![
+                JournalLine { account_id: "account-cash".into(), side: Side::Debit,
+                    amount_minor: 500, memo: None, tax_code_id: None },
+                JournalLine { account_id: "account-sales".into(), side: Side::Credit,
+                    amount_minor: 500, memo: None, tax_code_id: None },
+            ],
+        },
+    ).expect("save manual entry")
+}
+
+#[test]
+fn manual_export_cannot_be_imported_back_into_its_origin_book() {
+    let (_directory, mut connection) = setup();
+    seed_manual_entry(&mut connection);
+    let csv = export_all(&connection);
+    let error = csv_import::import(&mut connection, BUSINESS_BOOK_ID, &csv)
+        .expect_err("reject the original manual entry ID");
+    assert!(error.to_string().contains("already"));
+    let count: i64 = connection.query_row("SELECT COUNT(*) FROM journal_entries", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn reexported_import_cannot_be_imported_back_into_its_origin_book() {
+    let (_directory, mut connection) = setup();
+    let csv = format!("{HEADER}2026-08-13,external-source,posted,Sale,1,debit,1000,Cash,500,\n2026-08-13,external-source,posted,Sale,2,credit,4000,Sales,500,\n");
+    csv_import::import(&mut connection, BUSINESS_BOOK_ID, &csv).expect("first import");
+    let reexport = export_all(&connection);
+    assert!(csv_import::import(&mut connection, BUSINESS_BOOK_ID, &reexport).is_err());
+    let count: i64 = connection.query_row("SELECT COUNT(*) FROM journal_entries", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn preview_rejects_existing_entry_ids_before_offering_import() {
+    let (_directory, mut connection) = setup();
+    seed_manual_entry(&mut connection);
+    assert!(csv_import::preview(&connection, BUSINESS_BOOK_ID, &export_all(&connection)).is_err());
+    let csv = format!("{HEADER}2026-08-13,external-source,posted,Sale,1,debit,1000,Cash,500,\n2026-08-13,external-source,posted,Sale,2,credit,4000,Sales,500,\n");
+    csv_import::import(&mut connection, BUSINESS_BOOK_ID, &csv).expect("first import");
+    assert!(csv_import::preview(&connection, BUSINESS_BOOK_ID, &csv).is_err());
+}
+
+#[test]
+fn duplicate_manual_id_rolls_back_earlier_new_entries_in_the_same_import() {
+    let (_directory, mut connection) = setup();
+    let existing_id = seed_manual_entry(&mut connection);
+    let csv = format!("{HEADER}2026-08-13,new-source,posted,New,1,debit,1000,Cash,200,\n2026-08-13,new-source,posted,New,2,credit,4000,Sales,200,\n2026-08-13,{existing_id},posted,Existing,1,debit,1000,Cash,500,\n2026-08-13,{existing_id},posted,Existing,2,credit,4000,Sales,500,\n");
+    assert!(csv_import::import(&mut connection, BUSINESS_BOOK_ID, &csv).is_err());
+    let count: i64 = connection.query_row("SELECT COUNT(*) FROM journal_entries", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+}
+
 #[test]
 fn preview_rejects_totals_that_overflow_even_when_each_entry_is_balanced() {
     let (_directory, mut connection) = setup();
