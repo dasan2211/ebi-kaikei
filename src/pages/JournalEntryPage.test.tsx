@@ -17,8 +17,14 @@ const mocks = vi.hoisted(() => ({
   saveSimpleSettlementDraft: vi.fn()
 }));
 
+const testI18n = vi.hoisted(() => ({ locale: "en" as "ja" | "en" }));
+
 vi.mock("../i18n/context", () => ({
-  useI18n: () => ({ locale: "en", t: (key: string) => key })
+  useI18n: () => ({ locale: testI18n.locale, t: (key: string, params?: Record<string, string | number>) => {
+    if (key === "journal.fiscal_year_context") return testI18n.locale === "ja" ? `${params?.year}年度を選択中` : `Selected fiscal year: ${params?.year}`;
+    if (key === "journal.date_outside_fiscal_year") return testI18n.locale === "ja" ? `${params?.date} は選択中の${params?.year}年度外です` : `${params?.date} is outside fiscal year ${params?.year}`;
+    return key;
+  } })
 }));
 
 vi.mock("../lib/tauri", () => ({
@@ -37,6 +43,7 @@ vi.mock("../lib/tauri", () => ({
 }));
 
 beforeEach(() => {
+  testI18n.locale = "en";
   mocks.getDraftEntry.mockReset();
   mocks.updateDraftEntry.mockReset().mockResolvedValue("existing-draft");
   mocks.deleteJournalTemplate.mockReset().mockResolvedValue(undefined);
@@ -62,6 +69,23 @@ beforeEach(() => {
 });
 
 describe("JournalEntryPage", () => {
+  it.each([
+    ["ja", "2025-12-31", "2026年度を選択中", "2025-12-31 は選択中の2026年度外です"],
+    ["en", "2026-02-01", "Selected fiscal year: 2026", "2026-02-01 is outside fiscal year 2025"]
+  ] as const)("displays the selected year and warns without rewriting an out-of-year date (%s)", async (locale, enteredDate, yearContext, warning) => {
+    testI18n.locale = locale;
+    render(<JournalEntryPage bookId="book-business-income" fiscalYear={locale === "en" ? 2025 : 2026} />);
+
+    const transactionDate = screen.getByLabelText("journal.transaction_date");
+    expect(screen.getByText(yearContext)).toBeInTheDocument();
+    fireEvent.change(transactionDate, { target: { value: enteredDate } });
+    expect(transactionDate).toHaveValue(enteredDate);
+    expect(screen.getByRole("alert")).toHaveTextContent(warning);
+
+    fireEvent.change(transactionDate, { target: { value: locale === "en" ? "2025-12-31" : "2026-01-01" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("resumes and updates the same draft instead of creating a duplicate", async () => {
     mocks.getDraftEntry.mockResolvedValue({ transactionDate: "2026-09-30", description: "Existing sale", lines: [
       {accountId:"account-cash",side:"debit",amountMinor:100}, {accountId:"account-sales",side:"credit",amountMinor:100}

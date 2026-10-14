@@ -74,6 +74,48 @@ beforeEach(() => {
 });
 
 describe("SettingsPage", () => {
+  it("updates live backup runtime status while preserving unsaved settings", async () => {
+    const initialSettings = {
+      enabled: true,
+      intervalMinutes: 60,
+      retentionCount: 10,
+      destinationDirectory: "C:\\Users\\test\\Backups",
+      lastBackupAt: null,
+      lastError: null
+    };
+    const props = {
+      bookId: "book-business-income",
+      backupStatus: { settings: initialSettings, error: null }
+    };
+    const user = userEvent.setup();
+    const { rerender } = render(<SettingsPage {...props} />);
+    const enabled = await screen.findByRole("checkbox", { name: "settings.backup.automatic_enabled" });
+    await user.click(enabled);
+    await user.selectOptions(screen.getByRole("combobox", { name: "settings.backup.retention_count" }), "20");
+
+    rerender(<SettingsPage {...props} backupStatus={{
+      settings: { ...initialSettings, lastBackupAt: "2026-10-15T02:00:00Z", lastError: "scheduler IPC failed" },
+      error: "scheduler IPC failed"
+    }} />);
+
+    expect(enabled).not.toBeChecked();
+    expect(screen.getByRole("combobox", { name: "settings.backup.retention_count" })).toHaveValue("20");
+    expect(await screen.findByText("settings.backup.last_error")).toBeInTheDocument();
+    expect(screen.getByText("scheduler IPC failed")).toBeInTheDocument();
+  });
+
+  it("requests a scheduler check after saving automatic backup settings", async () => {
+    const refresh = vi.fn();
+    window.addEventListener("ebi-kaikei:automatic-backup-refresh", refresh);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    await screen.findByRole("checkbox", { name: "settings.backup.automatic_enabled" });
+    await user.click(screen.getByRole("button", { name: "settings.backup.save_automatic" }));
+    await waitFor(() => expect(mocks.saveAutomaticBackupSettings).toHaveBeenCalled());
+    expect(refresh).toHaveBeenCalled();
+    window.removeEventListener("ebi-kaikei:automatic-backup-refresh", refresh);
+  });
+
   it("closes the selected book year and offers reopening", async ()=>{
     const user=userEvent.setup();render(<SettingsPage bookId="book-business-income" fiscalYear={2026} />);
     await screen.findByText("settings.period.open");await user.click(screen.getByRole("button",{name:"settings.period.close"}));

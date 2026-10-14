@@ -165,7 +165,8 @@ beforeEach(() => {
   mocks.getDatabaseInfo.mockReset().mockResolvedValue({
     path: "C:\\Users\\test\\accounting.sqlite",
     fileName: "accounting.sqlite",
-    sizeBytes: 4096
+    sizeBytes: 4096,
+    testProfile: null
   });
   mocks.listBackups.mockReset().mockResolvedValue([]);
   mocks.listAutomaticBackups.mockReset().mockResolvedValue([]);
@@ -187,6 +188,28 @@ beforeEach(() => {
 });
 
 describe("App", () => {
+  it.each([false, true])("shows the test profile and database path on setup=%s", async (completed) => {
+    mocks.getSetupStatus.mockResolvedValueOnce({ completed, locale: completed ? "ja" : null, defaultAccountCount: 35 });
+    mocks.getDatabaseInfo.mockResolvedValueOnce({
+      path: "C:\\Users\\test\\fixture.sqlite",
+      fileName: "fixture.sqlite",
+      sizeBytes: 1024,
+      testProfile: "Playwright isolated profile"
+    });
+    render(<App />);
+
+    expect(await screen.findByText("Playwright isolated profile")).toBeInTheDocument();
+    expect(screen.getByText("C:\\Users\\test\\fixture.sqlite")).toBeInTheDocument();
+  });
+
+  it("shows automatic backup failures globally outside settings", async () => {
+    mocks.getAutomaticBackupSettings.mockResolvedValue({ enabled: true, intervalMinutes: 60, retentionCount: 10, destinationDirectory: "C:\\Users\\test\\Backups", lastBackupAt: null, lastError: "disk full" });
+    mocks.runAutomaticBackup.mockResolvedValue({ backup: null, error: "disk full" });
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+  });
+
   it("初回セットアップでは言語選択を必須にする", async () => {
     mocks.getSetupStatus.mockResolvedValueOnce({ completed: false, locale: null, defaultAccountCount: 35 });
     const user = userEvent.setup();
@@ -308,7 +331,7 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "設定・バックアップ" })).toBeInTheDocument();
     expect(await screen.findByText("accounting.sqlite")).toBeInTheDocument();
-    expect(mocks.getDatabaseInfo).toHaveBeenCalledTimes(1);
+    expect(mocks.getDatabaseInfo).toHaveBeenCalledTimes(2);
   });
 
   it("locks navigation, book, year, and page actions while restore is pending and recovers after failure", async () => {
