@@ -23,6 +23,7 @@ const TrialBalancePage=lazy(()=>import("./pages/TrialBalancePage").then((module)
 const SettingsPage=lazy(()=>import("./pages/SettingsPage").then((module)=>({default:module.SettingsPage})));
 const ClosingOperationsPage=lazy(()=>import("./pages/ClosingOperationsPage").then((module)=>({default:module.ClosingOperationsPage})));
 const AttachmentsPage=lazy(()=>import("./pages/AttachmentsPage").then((module)=>({default:module.AttachmentsPage})));
+const AssistantPage=lazy(()=>import("./pages/AssistantPage").then((module)=>({default:module.AssistantPage})));
 
 function initialFiscalYear(): number {
   const stored = Number(window.localStorage.getItem(FISCAL_YEAR_STORAGE_KEY));
@@ -286,6 +287,7 @@ function AppContent() {
             {page === "trial-balance" ? <TrialBalancePage bookId={activeBook.id} fiscalYear={fiscalYear} key={`trial-balance-${activeBook.id}-${fiscalYear}`} /> : null}
             {page === "closing" ? <ClosingOperationsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`closing-${activeBook.id}-${fiscalYear}`} /> : null}
             {page === "attachments" ? <AttachmentsPage bookId={activeBook.id} fiscalYear={fiscalYear} key={`attachments-${activeBook.id}-${fiscalYear}`} /> : null}
+            {page === "assistant" ? <AssistantPage bookId={activeBook.id} bookName={activeBook.name} key={`assistant-${activeBook.id}`} onEditorStateChange={updateEditorState} /> : null}
             {page === "settings" ? <SettingsPage bookId={activeBook.id} fiscalYear={fiscalYear} books={bookState.books} activeBookId={activeBook.id} consumptionTaxStatus={activeBook.consumptionTaxStatus} backupStatus={backupStatus} onBookCreate={handleBookCreate} onBookDelete={handleBookDelete} onJournalEntriesDelete={(scope) => handleJournalEntriesDelete(activeBook.id, scope)} onConsumptionTaxStatusChange={(status) => handleConsumptionTaxStatusChange(activeBook.id, status)} onRestoreBusyChange={handleRestoreBusyChange} onDatabaseRestored={handleDatabaseRestored} /> : null}
           </Suspense>
         </AppShell>

@@ -1,3 +1,61 @@
+assistant:
+  title: AI・テキスト入力
+  subtitle: 仕訳候補と証憑の関連付けを確認し、下書きとして保存します。
+  target_book: "入力先の帳簿：{name}"
+  ai_title: AIで入力候補を作る
+  ai_description: 取引内容の仕訳や、既存の下書きを探して請求書を関連付ける操作を依頼できます。AIは勘定科目、税区分、関連する仕訳を検索できます。
+  prompt: 指示・取引の内容
+  prompt_placeholder: この請求書を下書きにして、PDFを関連付けてください。不明点は確認してください。
+  evidence_paths: 請求書・証憑のパス（1行に1件）
+  paths_placeholder: 許可した証憑フォルダー内の絶対パスを入力してください。
+  evidence_note: 証憑は候補を確認して保存するときに、アプリの証憑保存領域へコピーします。既存の仕訳への追加は下書きが対象です。
+  consent: 指示、証憑パスの情報、AIが取得する勘定科目・仕訳の検索結果を、設定したAI提供先へ送信します。
+  send_contents: 一覧に指定したPDF・画像の内容もAI提供先へ送信します。
+  contents_note: この項目を選んだ場合だけファイルの内容を送信します。PDF・画像入力に対応する提供先とモデルが必要です。選ばない場合は、請求書の内容を指示欄に記入してください。
+  generate: 候補を生成
+  tools_used: "利用した検索・参照：{tools}"
+  save_settings_first: AI・MCPを使う前に、変更した設定を保存してください。
+  text_title: 仕訳データを貼り付け・編集
+  text_description: AIが作成したJSONや、このアプリの仕訳CSVを貼り付けられます。仕訳と証憑の関連付けを確認して保存してください。
+  format: 入力形式
+  content: 仕訳データ
+  preview: 検証して確認
+  example_title: JSONの記入例・形式
+  example_note: 科目コードは入力先の帳簿のものに置き換えてください。sourceIdは取引ごとに重複しない値を付けます。同じIDで内容が変わったデータの再登録は拒否します。金額は円単位の整数です。証憑がなければattachmentPathsを空配列にします。
+  link_example: '既存の下書きに証憑を追加する場合は、linksに {"sourceId":"link-001","entryId":"既存の下書きID","attachmentPaths":["絶対パス"]} を指定します。entriesは空配列にできます。'
+  review_title: 保存内容の確認
+  account: 勘定科目・税区分
+  debit: 借方（円）
+  credit: 貸方（円）
+  memo: メモ
+  documents: コピーする証憑
+  questions: 確認が必要な項目
+  existing_draft: 既存の下書き
+  resolve_questions: 仕訳データの確認事項を解消してから、再度検証してください。
+  draft_note: 下書きと証憑を保存します。仕訳の確定は仕訳帳から行ってください。
+  save_drafts: 下書き・証憑の関連付けを保存
+  saved: "下書き{count}件、証憑{attachments}件を保存しました。"
+  reused: この内容は保存済みです。仕訳・証憑の重複登録は行いませんでした。
+  book_mismatch: 別の帳簿の確認内容です。もう一度検証してください。
+  settings_title: AI・証憑アクセスの設定
+  settings_description: OpenAI互換のChat Completions APIを利用します。設定は現在のローカルデータプロファイルに適用されます。
+  base_url: APIのベースURL
+  model: モデルID
+  api_key_env: APIキーを設定する環境変数名
+  api_key_note: アプリの起動前に、この環境変数にAPIキーを設定してください。アプリは秘密のキーを保存・返却しません。提供先のAPI契約が別途必要な場合があります。
+  allowed_roots: アクセスを許可する証憑フォルダー（1行に1件の絶対パス）
+  roots_note: AI・テキスト入力で参照・送信・添付できるファイルは、このフォルダー内に限定します。請求書の保存フォルダーを追加して設定を保存してください。
+  save_settings: 設定を保存
+  settings_saved: 設定を保存しました。
+  mcp_title: 外部のAIをMCPで接続
+  mcp_description: このアプリを起動したままローカル接続を有効にし、表示される設定をローカルstdioに対応するMCPクライアントへ追加してください。
+  mcp_enabled: ローカルMCP接続は有効です。
+  mcp_disabled: ローカルMCP接続は無効です。
+  enable_mcp: ローカルMCP接続を有効にする
+  disable_mcp: ローカルMCP接続を無効にする
+  mcp_config: MCPクライアント用の設定
+  mcp_note: アプリと同じフォルダーに接続用実行ファイルが必要です。接続を無効にするかアプリを終了するとアクセスできなくなります。再起動後は再度有効にしてください。表示する設定にはAPIキーは含みません。
+
 meta:
   app_name: EBI Kaikei
   description: 個人事業主向けローカルファースト会計アプリ
@@ -49,6 +107,7 @@ setup:
   local_note: 設定と会計データは、この端末内だけに保存されます。
 
 navigation:
+  assistant: AI・テキスト入力
   aria_label: 主要メニュー
   dashboard: ホーム
   journal: 仕訳を入力
@@ -60,6 +119,7 @@ navigation:
   accounts: 勘定科目
   settings: 設定・バックアップ
   glyphs:
+    assistant: AI
     dashboard: 今
     journal: 入
     journal_book: 仕

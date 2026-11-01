@@ -1,3 +1,61 @@
+assistant:
+  title: AI & text entry
+  subtitle: Review journal proposals and document links, then save them as drafts.
+  target_book: "Target book: {name}"
+  ai_title: Create proposals with AI
+  ai_description: Describe transactions, or ask to find an existing draft and attach an invoice. The AI can look up accounts, tax codes and matching journal entries.
+  prompt: Instructions and transaction details
+  prompt_placeholder: Record this invoice as a draft and attach its PDF. Ask about any unclear details.
+  evidence_paths: Invoice and document paths (one per line)
+  paths_placeholder: Enter absolute paths within your allowed document folders.
+  evidence_note: Documents are copied into managed evidence storage when you save the reviewed proposal. Existing entries must be drafts.
+  consent: Send my instructions, document path metadata and requested account/journal lookup results to the configured AI provider.
+  send_contents: Also send the contents of the listed PDFs and images to the AI provider.
+  contents_note: File contents are sent only when this option is selected. The provider and model must support PDF or image inputs. Without it, include the invoice details in your instructions.
+  generate: Generate proposals
+  tools_used: "Lookups used: {tools}"
+  save_settings_first: Save the configuration changes before using AI or MCP.
+  text_title: Paste or edit journal data
+  text_description: Paste JSON from an AI, or the app's journal CSV. Review every journal and document link before saving.
+  format: Input format
+  content: Journal data
+  preview: Validate and review
+  example_title: JSON example and format
+  example_note: Replace account codes with codes from this book. Use a unique sourceId for each transaction; repeating the same ID with changed content is rejected. Amounts are whole yen. Use empty attachmentPaths when there are no documents.
+  link_example: 'To attach files to an existing draft, use a links item: {"sourceId":"link-001","entryId":"EXISTING_DRAFT_ID","attachmentPaths":["ABSOLUTE_PATH"]}. The entries array may be empty.'
+  review_title: Review before saving
+  account: Account and tax code
+  debit: Debit (JPY)
+  credit: Credit (JPY)
+  memo: Memo
+  documents: Documents to copy
+  questions: Questions to resolve
+  existing_draft: Existing draft
+  resolve_questions: Resolve these questions in the journal data and validate again before saving.
+  draft_note: Saves drafts and evidence only. Review and post journals from the journal book.
+  save_drafts: Save drafts and document links
+  saved: "Saved {count} drafts with {attachments} documents."
+  reused: This request was already saved. No duplicate entries or documents were created.
+  book_mismatch: This review belongs to a different book. Validate it again.
+  settings_title: AI and document access settings
+  settings_description: Use an OpenAI-compatible Chat Completions endpoint. These settings apply to this local data profile.
+  base_url: API base URL
+  model: Model ID
+  api_key_env: API key environment variable name
+  api_key_note: Set the key in this environment variable before launching the app. The app does not store or return the secret key. A provider may require a separate API subscription.
+  allowed_roots: Allowed document folders (one absolute path per line)
+  roots_note: Only files inside these folders can be inspected, sent or attached by assisted entry. Add your invoice folder, then save these settings.
+  save_settings: Save configuration
+  settings_saved: Configuration saved.
+  mcp_title: Connect an external AI through MCP
+  mcp_description: Keep this app open and enable the local bridge. Add the configuration below to an MCP client that supports local stdio servers.
+  mcp_enabled: Local MCP bridge is enabled.
+  mcp_disabled: Local MCP bridge is disabled.
+  enable_mcp: Enable local MCP bridge
+  disable_mcp: Disable local MCP bridge
+  mcp_config: MCP client configuration
+  mcp_note: The adapter executable must be installed beside the app. Access stops when the bridge is disabled or the app closes. Enable it again after restarting. The configuration contains no API key.
+
 meta:
   app_name: EBI Kaikei
   description: A local-first accounting app for sole proprietors
@@ -52,6 +110,7 @@ navigation:
   aria_label: Main navigation
   dashboard: Home
   journal: New journal entry
+  assistant: Assisted entry
   journal_book: Journal book
   ledger: General ledger
   trial_balance: Trial balance
@@ -62,6 +121,7 @@ navigation:
   glyphs:
     dashboard: H
     journal: N
+    assistant: AI
     journal_book: J
     ledger: G
     trial_balance: T

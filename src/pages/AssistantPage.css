@@ -1,0 +1,20 @@
+.assistant-page { display: grid; gap: 1rem; }
+.assistant-page > .page-heading, .assistant-page > .feature-note { margin-bottom: 0; }
+.assistant-page .feature-card { min-width: 0; }
+.assistant-fields { border: 0; padding: 0; margin: 1rem 0 0; display: grid; gap: 1rem; min-width: 0; }
+.assistant-fields label:not(.assistant-check), .assistant-config { display: grid; gap: .4rem; min-width: 0; }
+.assistant-fields input:not([type=checkbox]), .assistant-fields textarea, .assistant-fields select, .assistant-config textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .7rem; font: inherit; border: 1px solid var(--line); border-radius: .5rem; color: inherit; background: var(--field); }
+.assistant-fields textarea, .assistant-config textarea { resize: vertical; }
+.assistant-fields button { justify-self: start; }
+.assistant-check { display: flex; gap: .6rem; align-items: flex-start; }
+.assistant-check input { margin-top: .25rem; flex-shrink: 0; }
+.assistant-code, .assistant-schema pre { font-family: ui-monospace, Consolas, monospace !important; font-size: .85rem !important; tab-size: 2; }
+.assistant-entry { padding: 1rem 0; border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+.assistant-entry h3 { margin-top: 0; }
+.assistant-paths, .assistant-warnings { padding-left: 1.4rem; overflow-wrap: anywhere; }
+.assistant-endpoint, .assistant-config, .assistant-entry code { overflow-wrap: anywhere; }
+.assistant-config { margin-top: 1rem; }
+.assistant-entry .amount-cell { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.assistant-schema { margin-top: 1rem; }
+.assistant-schema pre { overflow-x: auto; padding: 1rem; background: var(--field); }
+.assistant-schema summary { cursor: pointer; }

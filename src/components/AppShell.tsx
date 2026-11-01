@@ -5,7 +5,7 @@ import { todayLocalDate } from "../lib/local-date";
 import type { Book } from "../types/book";
 import { HelpDialog } from "./HelpDialog";
 
-export type PageId = "dashboard" | "accounts" | "journal" | "journal-book" | "ledger" | "trial-balance" | "closing" | "attachments" | "settings";
+export type PageId = "dashboard" | "accounts" | "journal" | "journal-book" | "ledger" | "trial-balance" | "closing" | "attachments" | "assistant" | "settings";
 
 type NavigationItem = {
   id: PageId;
@@ -16,6 +16,7 @@ type NavigationItem = {
 const navigation: NavigationItem[] = [
   { id: "dashboard", labelKey: "navigation.dashboard", glyphKey: "navigation.glyphs.dashboard" },
   { id: "journal", labelKey: "navigation.journal", glyphKey: "navigation.glyphs.journal" },
+  { id: "assistant", labelKey: "navigation.assistant", glyphKey: "navigation.glyphs.assistant" },
   { id: "journal-book", labelKey: "navigation.journal_book", glyphKey: "navigation.glyphs.journal_book" },
   { id: "ledger", labelKey: "navigation.ledger", glyphKey: "navigation.glyphs.ledger" },
   { id: "trial-balance", labelKey: "navigation.trial_balance", glyphKey: "navigation.glyphs.trial_balance" },
