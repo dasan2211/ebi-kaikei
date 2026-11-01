@@ -91,7 +91,7 @@ fn preview_for(entries: &[(String, DraftJournalEntry)]) -> AppResult<CsvImportPr
     })
 }
 
-fn parse_and_validate(
+pub(crate) fn parse_and_validate(
     connection: &Connection,
     book_id: &str,
     csv_content: &str,

@@ -1,6 +1,6 @@
 .assistant-page { display: grid; gap: 1rem; }
 .assistant-page > .page-heading, .assistant-page > .feature-note { margin-bottom: 0; }
-.assistant-page .feature-card { min-width: 0; }
+.assistant-page .feature-card { min-width: 0; padding: 1.4rem; }
 .assistant-fields { border: 0; padding: 0; margin: 1rem 0 0; display: grid; gap: 1rem; min-width: 0; }
 .assistant-fields label:not(.assistant-check), .assistant-config { display: grid; gap: .4rem; min-width: 0; }
 .assistant-fields input:not([type=checkbox]), .assistant-fields textarea, .assistant-fields select, .assistant-config textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .7rem; font: inherit; border: 1px solid var(--line); border-radius: .5rem; color: inherit; background: var(--field); }

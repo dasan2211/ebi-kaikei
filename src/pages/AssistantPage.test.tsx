@@ -23,7 +23,7 @@ beforeEach(() => {
   api.getAssistantSettings.mockResolvedValue(settings);
   api.saveAssistantSettings.mockImplementation(async (value) => value);
   api.getAssistantBridgeStatus.mockResolvedValue({ running: false, connectionFile: null, executablePath: "/app/ebi-kaikei-mcp" });
-  api.setAssistantBridgeEnabled.mockResolvedValue({ running: true, connectionFile: "/app/mcp-connection.json", executablePath: "/app/ebi-kaikei-mcp" });
+  api.setAssistantBridgeEnabled.mockResolvedValue({ running: true, connectionFile: "/app/mcp-connection.json", executablePath: "/app/ebi-kaikei", args: ["--mcp-stdio", "--connection-file", "/app/mcp-connection.json"] });
   api.previewAssistedInput.mockResolvedValue(preview);
   api.commitAssistedInput.mockResolvedValue({ entryIds: ["saved-entry"], attachmentCount: 1, reused: false });
   api.generateAssistedInput.mockResolvedValue({ content: '{"version":1,"entries":[]}', message: "Check the invoice date", toolsUsed: ["list_accounts", "inspect_evidence"] });
@@ -119,5 +119,9 @@ describe("AssistantPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "assistant.enable_mcp" }));
     await waitFor(() => expect(api.setAssistantBridgeEnabled).toHaveBeenCalledWith(true));
     await screen.findByDisplayValue(/mcpServers/);
+    const config = JSON.parse((screen.getByLabelText("assistant.mcp_config") as HTMLTextAreaElement).value);
+    expect(config.mcpServers["ebi-kaikei"].args).toEqual(["--mcp-stdio", "--connection-file", "/app/mcp-connection.json"]);
+    fireEvent.change(screen.getByLabelText("assistant.model"), { target: { value: "unsaved-model" } });
+    expect(screen.getByRole("button", { name: "assistant.disable_mcp" })).toBeEnabled();
   });
 });

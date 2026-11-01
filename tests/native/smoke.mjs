@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -86,7 +88,7 @@ async function openApp(stage, selectedProfile = profile) {
   }
   assert.ok(port, "No free WebView2 debug port.");
   const child = launch(["run", "tauri", "dev", "--no-watch", "--config", "src-tauri/tauri.smoke.conf.json", "--", "--", "--test-profile", selectedProfile, "--test-data-root", output], stage,
-    { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1` });
+    { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`, EBI_KAIKEI_AI_API_KEY: `native-test-${runId}` });
   const browser = await until(async () => {
     if (child.exitCode !== null) throw new Error(`Native app exited with ${child.exitCode}; inspect ${logs.at(-1)}`);
     return chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1000 });
@@ -126,6 +128,137 @@ function draft(description, amountMinor) {
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const pdf = Buffer.from("%PDF-1.7\nNative smoke receipt\n%%EOF\n");
+
+async function verifyAssistant(app) {
+  const invoiceDirectory = join(output, runId, "invoices");
+  await mkdir(invoiceDirectory, { recursive: true });
+  const invoicePath = join(invoiceDirectory, "invoice-001.pdf");
+  await writeFile(invoicePath, pdf);
+  const initialSettings = await app.call("get_assistant_settings");
+  await app.call("save_assistant_settings", { settings: { ...initialSettings, allowedRoots: [invoiceDirectory] } });
+  const input = (sourceId) => JSON.stringify({ version: 1, entries: [{
+    sourceId, transactionDate: "2026-11-02", description: "Native assisted invoice",
+    lines: [{ accountCode: "1000", side: "debit", amountMinor: 1280 }, { accountCode: "4000", side: "credit", amountMinor: 1280 }],
+    attachmentPaths: [invoicePath], questions: []
+  }] });
+  const textPreview = await app.call("preview_assisted_input", { bookId, format: "json", content: input("native-text-001") });
+  assert.equal(textPreview.entries[0].lines[0].accountCode, "1000");
+  const saved = await app.call("commit_assisted_input", { bookId, token: textPreview.token });
+  assert.equal(saved.entryIds.length, 1);
+  assert.equal(saved.attachmentCount, 1);
+  const replay = await app.call("commit_assisted_input", { bookId, token: textPreview.token });
+  assert.deepEqual(replay.entryIds, saved.entryIds);
+  assert.equal(replay.reused, true);
+  console.log("PASS native text preview, evidence copy and idempotent save");
+
+  const status = await app.call("set_assistant_bridge_enabled", { enabled: true });
+  assert.equal(status.running, true);
+  const connection = JSON.parse(await readFile(status.connectionFile, "utf8"));
+  assert.notEqual(connection.port, 53317);
+  assert.equal((await app.call("set_assistant_bridge_enabled", { enabled: true })).running, true);
+  const denied = await new Promise((done, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port: connection.port });
+    const chunks = [];
+    socket.setTimeout(5000, () => { socket.destroy(); reject(new Error("Bridge authentication timed out")); });
+    socket.on("error", reject);
+    socket.on("data", (data) => chunks.push(data));
+    socket.on("end", () => { try { done(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch (error) { reject(error); } });
+    socket.on("connect", () => socket.write(`${JSON.stringify({ token: "wrong-token", method: "tools/list", params: {} })}\n`));
+  });
+  assert.equal(denied.error, "Unauthorized");
+  const adapter = spawn(status.executablePath, status.args, { cwd: repo, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  owned.add(adapter);
+  const pending = new Map();
+  let rpcId = 0;
+  const reader = createInterface({ input: adapter.stdout });
+  reader.on("line", (line) => {
+    try { const value = JSON.parse(line); pending.get(value.id)?.(value); pending.delete(value.id); }
+    catch { /* Non-JSON output is caught by the RPC timeout and retained below. */ }
+  });
+  const rpc = async (method, params = {}, expectTransportError = false) => {
+    const id = ++rpcId;
+    const response = new Promise((done) => pending.set(id, done));
+    adapter.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    let timer;
+    try {
+      const reply = await Promise.race([response, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`MCP ${method} timed out`)), 15_000); })]);
+      if (expectTransportError) {
+        assert.equal(reply.error?.code, -32000);
+        return reply.error;
+      }
+      assert.equal(reply.error, undefined);
+      return reply.result;
+    } finally { clearTimeout(timer); pending.delete(id); }
+  };
+  try {
+    const initialized = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {}, clientInfo: { name: "native-smoke", version: "1" } });
+    assert.equal(initialized.protocolVersion, "2025-11-25");
+    adapter.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    const tools = (await rpc("tools/list")).tools;
+    assert.ok(tools.some((tool) => tool.name === "commit_assisted_input" && tool.annotations.readOnlyHint === false));
+    assert.ok(!tools.some((tool) => /post|delete|sql/.test(tool.name)));
+    const metadata = await rpc("tools/call", { name: "inspect_evidence_file", arguments: { path: invoicePath } });
+    assert.notEqual(metadata.isError, true);
+    const reviewed = await rpc("tools/call", { name: "preview_assisted_input", arguments: { bookId, format: "json", content: input("native-mcp-001") } });
+    assert.notEqual(reviewed.isError, true);
+    const mcpPreview = reviewed.structuredContent ?? JSON.parse(reviewed.content[0].text);
+    const committed = await rpc("tools/call", { name: "commit_assisted_input", arguments: { bookId, token: mcpPreview.token } });
+    assert.notEqual(committed.isError, true);
+    assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 2);
+    const stopped = await app.call("set_assistant_bridge_enabled", { enabled: false });
+    assert.equal(stopped.running, false);
+    assert.equal((await app.call("set_assistant_bridge_enabled", { enabled: false })).running, false);
+    await rpc("tools/call", { name: "list_books", arguments: {} }, true);
+    console.log("PASS native stdio MCP roundtrip, draft-only tools and bridge disable");
+  } finally { reader.close(); await stop(adapter); }
+
+  const existingId = await app.call("save_draft_entry", { bookId, request: draft("AI existing invoice", 900) });
+  let round = 0;
+  let canonicalPath = invoicePath;
+  const providerErrors = [];
+  const provider = createServer(async (request, response) => {
+    try {
+      assert.equal(request.url, "/v1/chat/completions");
+      assert.equal(request.headers.authorization, `Bearer native-test-${runId}`);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      assert.equal(body.model, "native-mock-model");
+      const serialized = JSON.stringify(body.messages);
+      assert.ok(serialized.includes("invoice-001.pdf"), "The dedicated path field must reach the AI without content consent.");
+      assert.ok(!serialized.includes(pdf.toString("base64")), "PDF contents must not be sent without content consent.");
+      let tool;
+      if (round === 0) tool = { name: "list_accounts", arguments: "{}" };
+      else if (round === 1) tool = { name: "search_draft_entries", arguments: JSON.stringify({ query: "AI existing invoice", limit: 10 }) };
+      else if (round === 2) {
+        assert.ok(serialized.includes(existingId), "Search must return the existing draft identifier.");
+        tool = { name: "inspect_evidence_file", arguments: JSON.stringify({ path: invoicePath }) };
+      } else {
+        const last = body.messages.findLast((message) => message.role === "tool");
+        if (round === 3) canonicalPath = JSON.parse(last.content).path;
+        tool = { name: "propose_journal_import", arguments: JSON.stringify({ input: { version: 1, entries: [], links: [{ sourceId: "native-ai-link-001", entryId: existingId, attachmentPaths: [canonicalPath] }] } }) };
+      }
+      round += 1;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: `native-call-${round}`, type: "function", function: tool }] }, finish_reason: "tool_calls" }] }));
+    } catch (error) { providerErrors.push(String(error)); response.writeHead(500); response.end("Mock assertion failed"); }
+  });
+  await new Promise((done, reject) => { provider.once("error", reject); provider.listen(19287, "127.0.0.1", done); });
+  try {
+    await app.call("save_assistant_settings", { settings: { ...initialSettings, baseUrl: "http://127.0.0.1:19287/v1", model: "native-mock-model", allowedRoots: [invoiceDirectory] } });
+    const generated = await app.call("generate_assisted_input", { bookId, prompt: "Find the existing invoice draft and attach the specified PDF.", evidencePaths: [invoicePath], sendEvidenceContents: false });
+    assert.deepEqual(providerErrors, []);
+    assert.ok(generated.toolsUsed.includes("search_draft_entries"));
+    assert.equal((await app.call("list_attachments", { bookId })).length, 2, "AI generation must not create evidence.");
+    const proposal = await app.call("preview_assisted_input", { bookId, format: "json", content: generated.content });
+    assert.equal(proposal.links[0].entryId, existingId);
+    await app.call("commit_assisted_input", { bookId, token: proposal.token });
+    assert.equal((await app.call("list_attachments", { bookId })).length, 3);
+    assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 3);
+    console.log("PASS native AI account/search/file tools and reviewed link to an existing draft");
+  } finally { await new Promise((done) => provider.close(done)); }
+}
+
 let postedId, draftId, attachmentId, attachmentName, backupName;
 try {
   await ensureServer();
@@ -135,6 +268,10 @@ try {
   await app.page.reload();
   await expect(app.page.locator(".app-shell")).toBeVisible();
   await app.page.evaluate(() => window.localStorage.setItem("native-smoke-marker", "isolated"));
+  if (process.argv.includes("--assistant")) {
+    await verifyAssistant(app);
+    await closeApp(app);
+  } else {
   postedId = await app.call("save_draft_entry", { bookId, request: draft("Native persistence sale", 1250) });
   await app.call("post_journal_entry", { bookId, entryId: postedId });
   draftId = await app.call("save_draft_entry", { bookId, request: draft("Native draft resume", 321) });
@@ -195,6 +332,7 @@ try {
   assert.equal(await app.page.evaluate(() => window.localStorage.getItem("native-smoke-marker")), null);
   await closeApp(app);
   console.log("PASS database and WebView storage isolation between profiles");
+  }
   await writeFile(join(output, "latest-result.json"), JSON.stringify({ passed: true, runId, profile, dataDirectory, logs }, null, 2));
 } finally {
   for (const browser of browsers) await browser.close().catch(() => {});

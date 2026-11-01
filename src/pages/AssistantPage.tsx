@@ -129,7 +129,7 @@ export function AssistantPage({ bookId, bookName, onEditorStateChange }: {
   }
 
   const mcpConfig = bridge?.running && bridge.connectionFile ? JSON.stringify({
-    mcpServers: { "ebi-kaikei": { command: bridge.executablePath, args: ["--connection-file", bridge.connectionFile] } }
+    mcpServers: { "ebi-kaikei": { command: bridge.executablePath, args: bridge.args ?? ["--connection-file", bridge.connectionFile] } }
   }, null, 2) : "";
   const amount = (value: number) => value.toLocaleString(locale === "ja" ? "ja-JP" : "en-US");
 
@@ -200,7 +200,7 @@ export function AssistantPage({ bookId, bookName, onEditorStateChange }: {
     <section className="feature-card" aria-labelledby="assistant-mcp-title">
       <h2 id="assistant-mcp-title">{t("assistant.mcp_title")}</h2><p>{t("assistant.mcp_description")}</p>
       <p role="status">{t(bridge?.running ? "assistant.mcp_enabled" : "assistant.mcp_disabled")}</p>
-      <button className="secondary-button" type="button" disabled={busy || !bridge || settingsChanged} onClick={() => void run(async () => { const next = await setAssistantBridgeEnabled(!bridge?.running); if (mounted.current) setBridge(next); })}>{t(bridge?.running ? "assistant.disable_mcp" : "assistant.enable_mcp")}</button>
+      <button className="secondary-button" type="button" disabled={busy || !bridge || (settingsChanged && !bridge.running)} onClick={() => void run(async () => { const next = await setAssistantBridgeEnabled(!bridge?.running); if (mounted.current) setBridge(next); })}>{t(bridge?.running ? "assistant.disable_mcp" : "assistant.enable_mcp")}</button>
       {mcpConfig ? <label className="assistant-config"><span>{t("assistant.mcp_config")}</span><textarea className="assistant-code" readOnly rows={10} value={mcpConfig} spellCheck={false} /></label> : null}
       <p className="feature-note">{t("assistant.mcp_note")}</p>
     </section>

@@ -63,6 +63,7 @@ pub fn run() {
             }
             app.manage(session);
             app.manage(database);
+            app.manage(application::assistant::AssistantState::default());
 
             for (window_config, data_directory) in windows_to_create {
                 let mut builder =
@@ -75,6 +76,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_assistant_settings,
+            commands::save_assistant_settings,
+            commands::preview_assisted_input,
+            commands::commit_assisted_input,
+            commands::generate_assisted_input,
+            commands::get_assistant_bridge_status,
+            commands::set_assistant_bridge_enabled,
             commands::get_setup_status,
             commands::get_accounting_period,
             commands::set_accounting_period,

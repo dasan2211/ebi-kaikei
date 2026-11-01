@@ -31,4 +31,4 @@ export type AssistedPreview = {
 
 export type AssistedImportResult = { entryIds: string[]; attachmentCount: number; reused: boolean };
 export type AssistedGeneration = { content: string; message: string; toolsUsed: string[] };
-export type AssistantBridgeStatus = { running: boolean; connectionFile: string | null; executablePath: string };
+export type AssistantBridgeStatus = { running: boolean; connectionFile: string | null; executablePath: string; args?: string[] };

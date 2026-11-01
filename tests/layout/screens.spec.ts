@@ -65,6 +65,22 @@ function audit(page: Page, info: TestInfo) {
   };
 }
 
+test("assisted entry and document proposal review", async ({ page }, info) => {
+  const locale = localeFor(info);
+  const checks = audit(page, info);
+  await navigate(page, locale, "assistant");
+  await expect(page.getByLabel(text(locale, "assistant.model"))).toHaveValue("fixture-model");
+  await checks.capture("assistant-input");
+  await page.getByLabel(text(locale, "assistant.content"), { exact: true }).fill("{}");
+  await page.getByRole("button", { name: text(locale, "assistant.preview"), exact: true }).click();
+  await expect(page.locator(".assistant-review")).toBeVisible();
+  await checks.capture("assistant-review");
+  await page.getByRole("button", { name: text(locale, "assistant.enable_mcp"), exact: true }).click();
+  await expect(page.getByLabel(text(locale, "assistant.mcp_config"))).toContainText("mcpServers");
+  await checks.capture("assistant-mcp");
+  checks.verify();
+});
+
 test("dashboard and help dialog", async ({ page }, info) => {
   const checks = audit(page, info);
   await expect(page.locator("#dashboard-title")).toBeVisible();

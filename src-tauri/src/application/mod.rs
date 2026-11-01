@@ -1,3 +1,5 @@
+pub mod assistant;
+pub mod assisted_input;
 pub mod attachments;
 pub mod automatic_backup;
 pub mod backup;
@@ -5,6 +7,7 @@ pub mod csv_export;
 pub mod csv_import;
 pub mod initial_setup;
 pub mod journal_cleanup;
+pub mod mcp_bridge;
 pub mod native_files;
 pub mod performance_data;
 pub mod session;

@@ -54,7 +54,7 @@ assistant:
   enable_mcp: Enable local MCP bridge
   disable_mcp: Disable local MCP bridge
   mcp_config: MCP client configuration
-  mcp_note: The adapter executable must be installed beside the app. Access stops when the bridge is disabled or the app closes. Enable it again after restarting. The configuration contains no API key.
+  mcp_note: This configuration uses the app's executable as a local adapter. Access stops when the bridge is disabled or the app closes. Enable it again after restarting. The configuration contains no API key.
 
 meta:
   app_name: EBI Kaikei

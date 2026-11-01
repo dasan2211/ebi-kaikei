@@ -10,7 +10,7 @@ mod legacy;
 pub use connection_gate::{ConnectionGateError, RestoreGuard, SharedConnection};
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
-pub const LATEST_SCHEMA_VERSION: i64 = 17;
+pub const LATEST_SCHEMA_VERSION: i64 = 18;
 
 #[derive(Clone)]
 pub struct Database {
@@ -45,7 +45,8 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
     match version {
         0 => apply_migration(&mut connection, BASELINE_MIGRATION)?,
         1..=13 => legacy::upgrade(&mut connection, version)?,
-        14..=LATEST_SCHEMA_VERSION => {}
+        14..=17 => {}
+        LATEST_SCHEMA_VERSION => {}
         version => {
             return Err(AppError::Validation(format!(
                 "未対応のデータベーススキーマです（version {version}）。データは保持しています。対応するアプリで開いてください"
@@ -69,6 +70,13 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
         apply_migration(
             &mut connection,
             include_str!("migrations/0017_accounting_periods.sql"),
+        )?;
+    }
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 18 {
+        apply_migration(
+            &mut connection,
+            include_str!("migrations/0018_assisted_import_receipts.sql"),
         )?;
     }
     crate::application::initial_setup::ensure_missing_accounts(&connection)?;

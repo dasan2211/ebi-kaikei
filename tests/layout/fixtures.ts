@@ -325,6 +325,8 @@ export async function installLayoutFixtures(
     let setupStatus = appFixture.setupStatus;
     let bookState = appFixture.bookState;
     let nextEntryId = 1;
+    let assistantSettings = { baseUrl: "https://api.openai.com/v1", model: "fixture-model", apiKeyEnv: "EBI_KAIKEI_AI_API_KEY", allowedRoots: ["/fixture/invoices"] };
+    let assistantBridgeEnabled = false;
     const noDeletion: JournalDeletionResult = { deletedEntryCount: 0, deletedAttachmentCount: 0, failedAttachmentFileCount: 0 };
     const noCsvResult: CsvImportResult = { importedEntryCount: appFixture.csvImportPreview.entryCount, importedLineCount: appFixture.csvImportPreview.lineCount };
     const accountForLine = (accountId: string) => appFixture.accounts.find((account) => account.id === accountId) ?? appFixture.accounts[0];
@@ -601,6 +603,25 @@ export async function installLayoutFixtures(
             return noCsvResult;
           case "preview_journal_csv":
             return appFixture.csvImportPreview;
+          case "get_assistant_settings":
+            return assistantSettings;
+          case "save_assistant_settings":
+            assistantSettings = args.settings as typeof assistantSettings;
+            return assistantSettings;
+          case "get_assistant_bridge_status":
+            return { running: assistantBridgeEnabled, connectionFile: assistantBridgeEnabled ? "/fixture/mcp-connection.json" : null, executablePath: "/fixture/ebi-kaikei-mcp" };
+          case "set_assistant_bridge_enabled":
+            assistantBridgeEnabled = Boolean(args.enabled);
+            return { running: assistantBridgeEnabled, connectionFile: assistantBridgeEnabled ? "/fixture/mcp-connection.json" : null, executablePath: "/fixture/ebi-kaikei-mcp" };
+          case "generate_assisted_input":
+            return { content: '{"version":1,"entries":[]}', message: "Invoice proposal", toolsUsed: ["list_accounts", "inspect_evidence"] };
+          case "preview_assisted_input":
+            return { token: "fixture-assistant-token", bookId: String(args.bookId), warnings: [], links: [], entries: [{
+              sourceId: "fixture-invoice-001", transactionDate: `${appFixture.fiscalYear}-11-02`, description: "Invoice proposal", attachmentPaths: ["/fixture/invoices/2026/very-long-directory-name/invoice-2026-001.pdf"], questions: [],
+              lines: [{ accountCode: "5000", accountName: "Supplies", side: "debit", amountMinor: 1280 }, { accountCode: "1000", accountName: "Cash", side: "credit", amountMinor: 1280 }]
+            }] };
+          case "commit_assisted_input":
+            return { entryIds: ["fixture-assistant-entry"], attachmentCount: 1, reused: false };
           case "select_attachment_file":
             return { ...appFixture.attachments[0], id: `layout-upload-${nextEntryId++}`, entryId: String(args.entryId ?? appFixture.entries[0].id) } satisfies Attachment;
           case "add_attachment":

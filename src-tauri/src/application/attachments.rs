@@ -129,8 +129,14 @@ pub fn add(
     let storage_name = format!("{id}.{extension}");
     let final_path = directory.join(&storage_name);
     let temporary_path = directory.join(format!(".{storage_name}.tmp"));
-    fs::write(&temporary_path, data)?;
-    fs::rename(&temporary_path, &final_path)?;
+    if let Err(error) = fs::write(&temporary_path, data) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(error.into());
+    }
+    if let Err(error) = fs::rename(&temporary_path, &final_path) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(error.into());
+    }
     let created_at = Utc::now().to_rfc3339();
     if let Err(error) = connection.execute(
         "INSERT INTO attachments
@@ -150,7 +156,17 @@ pub fn add(
         let _ = fs::remove_file(&final_path);
         return Err(error.into());
     }
-    find(connection, book_id, &id)
+    match find(connection, book_id, &id) {
+        Ok(attachment) => Ok(attachment),
+        Err(error) => {
+            let _ = connection.execute(
+                "DELETE FROM attachments WHERE id = ?1 AND book_id = ?2",
+                params![id, book_id],
+            );
+            let _ = fs::remove_file(final_path);
+            Err(error)
+        }
+    }
 }
 
 pub fn reveal(
@@ -424,6 +440,27 @@ pub(crate) fn attachment_directory(database_path: &Path) -> AppResult<PathBuf> {
         .ok_or_else(|| AppError::Validation("The database directory is unavailable".into()))
 }
 
+pub(crate) fn remove_uncommitted(database_path: &Path, attachment: &Attachment) {
+    let extension = match attachment.media_type.as_deref() {
+        Some("application/pdf") => "pdf",
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/webp") => "webp",
+        _ => return,
+    };
+    if attachment.id.is_empty()
+        || !attachment
+            .id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    {
+        return;
+    }
+    if let Ok(directory) = attachment_directory(database_path) {
+        let _ = fs::remove_file(directory.join(format!("{}.{}", attachment.id, extension)));
+    }
+}
+
 fn validate_original_name(original_name: &str) -> AppResult<String> {
     let trimmed = original_name.trim();
     let path = Path::new(trimmed);
@@ -466,7 +503,7 @@ fn validate_external_url(external_url: &str) -> AppResult<String> {
     Ok(trimmed.to_owned())
 }
 
-fn detect_file_type(data: &[u8]) -> AppResult<(&'static str, &'static str)> {
+pub(crate) fn detect_file_type(data: &[u8]) -> AppResult<(&'static str, &'static str)> {
     if data.starts_with(b"%PDF-") {
         return Ok(("application/pdf", "pdf"));
     }

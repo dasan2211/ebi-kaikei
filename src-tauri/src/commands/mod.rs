@@ -1,5 +1,6 @@
 use crate::{
     application::{
+        assistant::{self, AssistantSettings, AssistantState, GeneratedInput},
         attachments,
         automatic_backup::{
             self, AutomaticBackupRunResult, AutomaticBackupSettings, AutomaticBackupSettingsInput,
@@ -48,6 +49,128 @@ where
     tauri::async_runtime::spawn_blocking(task)
         .await
         .map_err(|error| format!("Background task failed: {error:?}"))?
+}
+
+#[tauri::command]
+pub async fn get_assistant_settings(
+    database: State<'_, Database>,
+) -> Result<AssistantSettings, String> {
+    let path = database.path.clone();
+    run_blocking(move || assistant::get_settings(&path).map_err(|error| error.to_string())).await
+}
+
+#[tauri::command]
+pub async fn save_assistant_settings(
+    database: State<'_, Database>,
+    settings: AssistantSettings,
+) -> Result<AssistantSettings, String> {
+    let path = database.path.clone();
+    run_blocking(move || {
+        assistant::save_settings(&path, settings).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_assisted_input(
+    database: State<'_, Database>,
+    assistant_state: State<'_, AssistantState>,
+    book_id: String,
+    format: String,
+    content: String,
+) -> Result<crate::application::assisted_input::AssistedInputPreview, String> {
+    let database = database.inner().clone();
+    let previews = assistant_state.previews.clone();
+    run_blocking(move || {
+        let connection = database
+            .connection
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let settings =
+            assistant::get_settings(&database.path).map_err(|error| error.to_string())?;
+        let format = match format.as_str() {
+            "json" => crate::application::assisted_input::InputFormat::Json,
+            "csv" => crate::application::assisted_input::InputFormat::Csv,
+            _ => return Err("Input format must be json or csv".to_owned()),
+        };
+        previews
+            .preview_for_database(
+                &database,
+                &connection,
+                &book_id,
+                format,
+                &content,
+                &settings.allowed_roots,
+            )
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn commit_assisted_input(
+    database: State<'_, Database>,
+    assistant_state: State<'_, AssistantState>,
+    book_id: String,
+    token: String,
+) -> Result<crate::application::assisted_input::AssistedInputResult, String> {
+    let previews = assistant_state.previews.clone();
+    let database = database.inner().clone();
+    run_blocking(move || {
+        let settings =
+            assistant::get_settings(&database.path).map_err(|error| error.to_string())?;
+        previews
+            .commit_for_token(&book_id, &token, &settings.allowed_roots)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn generate_assisted_input(
+    database: State<'_, Database>,
+    book_id: String,
+    prompt: String,
+    evidence_paths: Vec<String>,
+    send_evidence_contents: bool,
+) -> Result<GeneratedInput, String> {
+    let database = database.inner().clone();
+    run_blocking(move || {
+        assistant::generate(
+            &database,
+            &book_id,
+            &prompt,
+            &evidence_paths,
+            send_evidence_contents,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn get_assistant_bridge_status(
+    assistant_state: State<'_, AssistantState>,
+) -> crate::application::mcp_bridge::BridgeStatus {
+    assistant_state.bridge.status()
+}
+
+#[tauri::command]
+pub fn set_assistant_bridge_enabled(
+    app: tauri::AppHandle,
+    database: State<'_, Database>,
+    assistant_state: State<'_, AssistantState>,
+    enabled: bool,
+) -> Result<crate::application::mcp_bridge::BridgeStatus, String> {
+    if enabled {
+        let app_data = database
+            .path
+            .parent()
+            .ok_or_else(|| "App data directory is unavailable".to_owned())?;
+        assistant_state.bridge.enable(app, app_data)
+    } else {
+        assistant_state.bridge.disable()
+    }
 }
 
 #[tauri::command]

@@ -538,6 +538,7 @@ fn validate_connection(connection: &Connection) -> AppResult<()> {
         "books",
         "book_accounts",
         "accounting_periods",
+        "assisted_import_receipts",
         "tax_codes",
         "journal_entries",
         "journal_lines",
@@ -945,6 +946,7 @@ mod tests {
                  DROP TRIGGER journal_lines_require_open_period_delete;
                  DROP TRIGGER journal_lines_require_book_account;
                  DROP TRIGGER journal_lines_validate_tax_code;
+                 DROP TABLE assisted_import_receipts;
                  DROP TABLE accounting_periods;
                  CREATE TRIGGER journal_lines_require_book_account
                  BEFORE INSERT ON journal_lines
