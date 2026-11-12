@@ -28,6 +28,8 @@ vi.mock("../i18n/context", () => ({
     if (key === "settings.backup.last_error") return `${key}: ${params?.error ?? ""}`;
     if (key === "settings.database.change_error") return `${key}: ${params?.error ?? ""}`;
     if (key === "settings.backup.last_success") return `${key}: ${params?.date ?? ""}`;
+    if (key === "settings.backup.created") return `${key}: ${params?.fileName ?? ""}`;
+    if (key === "settings.backup.error") return `${key}: ${params?.error ?? ""}`;
     return key;
   } })
 }));
@@ -435,11 +437,84 @@ describe("SettingsPage", () => {
     const user = userEvent.setup();
     render(<SettingsPage bookId="book-business-income" />);
 
-    await user.click(await screen.findByRole("button", { name: "settings.backup.create" }));
+    await user.click(await screen.findByRole("button", { name: "settings.backup.now" }));
     expect(mocks.createBackup).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(backup.fileName)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "settings.backup.restore" }));
     expect(mocks.restoreBackup).toHaveBeenCalledWith(backup.fileName);
+  });
+
+  it("offers Backup now before automatic settings and creates a retained manual snapshot even when scheduling is off", async () => {
+    const backup = { fileName: "ebi-kaikei-backup-now.sqlite", createdAt: "2026-11-13T00:00:00Z", sizeBytes: 4096 };
+    mocks.createBackup.mockResolvedValue(backup);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    const now = screen.getByRole("button", { name: "settings.backup.now" });
+    await waitFor(() => expect(now).toBeEnabled());
+    expect(now.compareDocumentPosition(screen.getByText("settings.backup.automatic_title")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "settings.backup.automatic_enabled" })).not.toBeChecked();
+    await user.click(now);
+    expect(mocks.createBackup).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(`settings.backup.created: ${backup.fileName}`)).toHaveAttribute("role", "status");
+    expect(within(screen.getByLabelText("settings.backup.snapshot_list_label")).getByText(backup.fileName)).toBeVisible();
+    expect(within(screen.getByLabelText("settings.backup.automatic_list_label")).queryByText(backup.fileName)).not.toBeInTheDocument();
+    expect(mocks.saveAutomaticBackupSettings).not.toHaveBeenCalled();
+    expect(now).toBeEnabled();
+  });
+
+  it("locks backup actions during manual creation and restores them after completion", async () => {
+    const backup = { fileName: "ebi-kaikei-backup-new.sqlite", createdAt: "2026-11-13T00:00:00Z", sizeBytes: 4096 };
+    let finish!: (value: typeof backup) => void;
+    mocks.createBackup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    mocks.listBackups.mockResolvedValue([{ ...backup, fileName: "ebi-kaikei-backup-old.sqlite" }]);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    const now = screen.getByRole("button", { name: "settings.backup.now" });
+    await waitFor(() => expect(now).toBeEnabled());
+    await user.dblClick(now);
+    const creating = screen.getByRole("button", { name: "settings.backup.creating" });
+    expect(creating).toBeDisabled();
+    expect(creating).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "settings.backup.restore" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "settings.backup.save_automatic" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "settings.backup.choose_destination" })).toBeDisabled();
+    expect(mocks.createBackup).toHaveBeenCalledTimes(1);
+    finish(backup);
+    expect(await screen.findByText(`settings.backup.created: ${backup.fileName}`)).toBeVisible();
+    expect(screen.getByRole("button", { name: "settings.backup.now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "settings.backup.save_automatic" })).toBeEnabled();
+  });
+
+  it("shows a failed manual backup without adding a snapshot and allows retry", async () => {
+    const backup = { fileName: "ebi-kaikei-backup-retry.sqlite", createdAt: "2026-11-13T00:00:00Z", sizeBytes: 4096 };
+    mocks.createBackup.mockRejectedValueOnce(new Error("Disk full")).mockResolvedValueOnce(backup);
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    await user.click(await screen.findByRole("button", { name: "settings.backup.now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Disk full");
+    expect(screen.getByLabelText("settings.backup.snapshot_list_label")).toHaveTextContent("settings.backup.empty");
+    expect(screen.queryByText(/^settings\.backup\.created:/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "settings.backup.now" }));
+    expect(await screen.findByText(`settings.backup.created: ${backup.fileName}`)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocks.createBackup).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires saving a changed destination before Backup now without saving settings implicitly", async () => {
+    mocks.selectBackupDirectory.mockResolvedValue("D:\\New Backups");
+    mocks.saveAutomaticBackupSettings.mockResolvedValue({ enabled: false, intervalMinutes: 60, retentionCount: 10, destinationDirectory: "D:\\New Backups", lastBackupAt: null, lastError: null });
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    const now = screen.getByRole("button", { name: "settings.backup.now" });
+    await waitFor(() => expect(now).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "settings.backup.choose_destination" }));
+    expect(now).toBeDisabled();
+    expect(screen.getByText("settings.backup.save_destination_first")).toHaveAttribute("role", "status");
+    expect(mocks.createBackup).not.toHaveBeenCalled();
+    expect(mocks.saveAutomaticBackupSettings).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "settings.backup.save_automatic" }));
+    await waitFor(() => expect(now).toBeEnabled());
+    expect(screen.queryByText("settings.backup.save_destination_first")).not.toBeInTheDocument();
   });
 
   it("does not enter restore-busy state when confirmation is cancelled", async () => {
