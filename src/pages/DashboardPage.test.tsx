@@ -57,3 +57,26 @@ it("集計の取得に失敗したとき再読込できる", async () => {
   expect(await screen.findByText("集計済み")).toBeInTheDocument();
   expect(screen.getByText("0件")).toBeInTheDocument();
 });
+
+it("ホームの各操作に装飾アイコンと文字ラベルを表示し、元の画面へ移動できる", async () => {
+  const user = userEvent.setup();
+  const onStartJournal = vi.fn();
+  const onNavigate = vi.fn();
+  render(<I18nProvider><DashboardPage bookId="book-business-income" fiscalYear={2026} onStartJournal={onStartJournal} onNavigate={onNavigate} /></I18nProvider>);
+  await screen.findByText("集計済み");
+  const destinations = [
+    ["仕訳を入力", "journal"], ["仕訳帳", "journal-book"], ["総勘定元帳", "ledger"],
+    ["試算表", "trial-balance"], ["決算・税務", "closing"], ["証憑", "attachments"],
+    ["勘定科目", "accounts"], ["設定・バックアップ", "settings"]
+  ] as const;
+  for (const [label, id] of destinations) {
+    const button = screen.getByRole("button", { name: label, exact: true });
+    const svg = button.querySelector(".dashboard-command-glyph svg");
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+    expect(svg).toHaveAttribute("focusable", "false");
+    await user.click(button);
+    if (id === "journal") expect(onStartJournal).toHaveBeenCalledTimes(1);
+    else expect(onNavigate).toHaveBeenLastCalledWith(id);
+  }
+  expect(screen.queryAllByRole("img")).toHaveLength(0);
+});
