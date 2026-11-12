@@ -17,6 +17,9 @@ import {
   getDashboardSummary,
   getAutomaticBackupSettings,
   getDatabaseInfo,
+  selectDatabaseDirectory,
+  scheduleDatabaseRelocation,
+  cancelDatabaseRelocation,
   getTaxSummary,
   getTrialBalance,
   getSetupStatus,
@@ -340,6 +343,17 @@ describe("Tauri command adapters", () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
     await revealDatabaseFile();
     expect(invoke).toHaveBeenCalledWith("reveal_database_file");
+  });
+
+  it("selects, schedules and cancels a database location change through Rust", async () => {
+    vi.mocked(invoke).mockResolvedValue("D:\\Accounting");
+    expect(await selectDatabaseDirectory()).toBe("D:\\Accounting");
+    expect(invoke).toHaveBeenCalledWith("select_database_directory");
+    vi.mocked(invoke).mockResolvedValue({ pendingPath: "D:\\Accounting\\accounting.sqlite" });
+    await scheduleDatabaseRelocation("D:\\Accounting");
+    expect(invoke).toHaveBeenCalledWith("schedule_database_relocation", { destinationDirectory: "D:\\Accounting" });
+    await cancelDatabaseRelocation();
+    expect(invoke).toHaveBeenCalledWith("cancel_database_relocation");
   });
 
   it("passes journal corrections to their Rust commands", async () => {

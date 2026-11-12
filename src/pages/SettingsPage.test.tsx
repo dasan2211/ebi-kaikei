@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   createBackup: vi.fn(),
   getAutomaticBackupSettings: vi.fn(),
   getDatabaseInfo: vi.fn(),
+  selectDatabaseDirectory: vi.fn(),
+  scheduleDatabaseRelocation: vi.fn(),
+  cancelDatabaseRelocation: vi.fn(),
   importSelectedJournalCsv: vi.fn(),
   listAutomaticBackups: vi.fn(),
   listBackups: vi.fn(),
@@ -34,6 +37,9 @@ vi.mock("../lib/tauri", () => ({
   createBackup: mocks.createBackup,
   getAutomaticBackupSettings: mocks.getAutomaticBackupSettings,
   getDatabaseInfo: mocks.getDatabaseInfo,
+  selectDatabaseDirectory: mocks.selectDatabaseDirectory,
+  scheduleDatabaseRelocation: mocks.scheduleDatabaseRelocation,
+  cancelDatabaseRelocation: mocks.cancelDatabaseRelocation,
   importSelectedJournalCsv: mocks.importSelectedJournalCsv,
   listAutomaticBackups: mocks.listAutomaticBackups,
   listBackups: mocks.listBackups,
@@ -67,6 +73,9 @@ beforeEach(() => {
     sizeBytes: 2048
   });
   mocks.revealDatabaseFile.mockReset().mockResolvedValue(undefined);
+  mocks.selectDatabaseDirectory.mockReset().mockResolvedValue(null);
+  mocks.scheduleDatabaseRelocation.mockReset();
+  mocks.cancelDatabaseRelocation.mockReset();
   mocks.importSelectedJournalCsv.mockReset();
   mocks.listAutomaticBackups.mockReset().mockResolvedValue([]);
   mocks.listBackups.mockReset().mockResolvedValue([]);
@@ -342,6 +351,80 @@ describe("SettingsPage", () => {
 
     expect(mocks.revealDatabaseFile).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("settings.database.revealed")).toBeInTheDocument();
+  });
+
+  it("schedules a confirmed location change for next startup while retaining the current path", async () => {
+    mocks.selectDatabaseDirectory.mockResolvedValue("D:\\Accounting");
+    mocks.scheduleDatabaseRelocation.mockResolvedValue({
+      path: "C:\\Users\\test\\AppData\\accounting.sqlite", fileName: "accounting.sqlite", sizeBytes: 2048,
+      pendingPath: "D:\\Accounting\\accounting.sqlite"
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    await screen.findByText("accounting.sqlite");
+    await user.click(screen.getByRole("button", { name: "settings.database.change_location" }));
+    expect(window.confirm).toHaveBeenCalled();
+    expect(mocks.scheduleDatabaseRelocation).toHaveBeenCalledWith("D:\\Accounting");
+    expect(await screen.findByText("D:\\Accounting\\accounting.sqlite")).toBeInTheDocument();
+    expect(screen.getByText("C:\\Users\\test\\AppData\\accounting.sqlite")).toBeInTheDocument();
+    expect(screen.getByText("settings.database.pending_note")).toBeInTheDocument();
+  });
+
+  it("does not schedule a move when the folder picker or confirmation is cancelled", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    await screen.findByText("accounting.sqlite");
+    await user.click(screen.getByRole("button", { name: "settings.database.change_location" }));
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(mocks.scheduleDatabaseRelocation).not.toHaveBeenCalled();
+    mocks.selectDatabaseDirectory.mockResolvedValue("D:\\Accounting");
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await user.click(screen.getByRole("button", { name: "settings.database.change_location" }));
+    expect(mocks.scheduleDatabaseRelocation).not.toHaveBeenCalled();
+  });
+
+  it("keeps location actions disabled while a change is being scheduled and reports failures", async () => {
+    mocks.selectDatabaseDirectory.mockResolvedValue("D:\\Accounting");
+    let rejectMove!: (error: Error) => void;
+    mocks.scheduleDatabaseRelocation.mockReturnValue(new Promise((_resolve, reject) => { rejectMove = reject; }));
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    await screen.findByText("accounting.sqlite");
+    await user.click(screen.getByRole("button", { name: "settings.database.change_location" }));
+    expect(await screen.findByRole("button", { name: "settings.database.changing_location" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /settings.database.reveal/ })).toBeDisabled();
+    rejectMove(new Error("Folder is not empty"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("settings.database.change_error");
+    expect(screen.getByRole("button", { name: "settings.database.change_location" })).toBeEnabled();
+    expect(screen.queryByText("settings.database.pending_note")).not.toBeInTheDocument();
+  });
+
+  it("shows a pending move after reopening Settings and allows cancellation", async () => {
+    mocks.getDatabaseInfo.mockResolvedValue({
+      path: "C:\\Users\\test\\AppData\\accounting.sqlite", fileName: "accounting.sqlite", sizeBytes: 2048,
+      pendingPath: "D:\\Accounting\\accounting.sqlite"
+    });
+    mocks.cancelDatabaseRelocation.mockResolvedValue({
+      path: "C:\\Users\\test\\AppData\\accounting.sqlite", fileName: "accounting.sqlite", sizeBytes: 2048,
+      pendingPath: null
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage bookId="book-business-income" />);
+    expect(await screen.findByText("D:\\Accounting\\accounting.sqlite")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "settings.database.cancel_location_change" }));
+    expect(mocks.cancelDatabaseRelocation).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText("D:\\Accounting\\accounting.sqlite")).not.toBeInTheDocument());
+    expect(screen.getByText("C:\\Users\\test\\AppData\\accounting.sqlite")).toBeInTheDocument();
+  });
+
+  it("displays a startup relocation failure while keeping the original database available", async () => {
+    mocks.getDatabaseInfo.mockResolvedValue({
+      path: "C:\\Users\\test\\AppData\\accounting.sqlite", fileName: "accounting.sqlite", sizeBytes: 2048,
+      locationError: "Destination unavailable"
+    });
+    render(<SettingsPage bookId="book-business-income" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Destination unavailable");
+    expect(screen.getByText("C:\\Users\\test\\AppData\\accounting.sqlite")).toBeInTheDocument();
   });
 
   it("creates and restores an online backup", async () => {
