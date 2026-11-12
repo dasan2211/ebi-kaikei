@@ -1,6 +1,13 @@
 assistant:
   title: AI・テキスト入力
   subtitle: 仕訳候補と証憑の関連付けを確認し、下書きとして保存します。
+  tabs:
+    label: AI入力の画面
+    ai: AI入力
+    text: テキスト
+    review: 確認
+    settings: AI設定
+    mcp: MCP
   target_book: "入力先の帳簿：{name}"
   ai_title: AIで入力候補を作る
   ai_description: 取引内容の仕訳や、既存の下書きを探して請求書を関連付ける操作を依頼できます。AIは勘定科目、税区分、関連する仕訳を検索できます。
@@ -24,6 +31,8 @@ assistant:
   example_note: 科目コードは入力先の帳簿のものに置き換えてください。sourceIdは取引ごとに重複しない値を付けます。同じIDで内容が変わったデータの再登録は拒否します。金額は円単位の整数です。証憑がなければattachmentPathsを空配列にします。
   link_example: '既存の下書きに証憑を追加する場合は、linksに {"sourceId":"link-001","entryId":"既存の下書きID","attachmentPaths":["絶対パス"]} を指定します。entriesは空配列にできます。'
   review_title: 保存内容の確認
+  review_empty: まだ確認できる仕訳候補はありません。テキストを入力して検証してください。
+  open_text: テキスト入力を開く
   account: 勘定科目・税区分
   debit: 借方（円）
   credit: 貸方（円）

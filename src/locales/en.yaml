@@ -1,6 +1,13 @@
 assistant:
   title: AI & text entry
   subtitle: Review journal proposals and document links, then save them as drafts.
+  tabs:
+    label: AI entry sections
+    ai: AI entry
+    text: Text
+    review: Review
+    settings: AI settings
+    mcp: MCP
   target_book: "Target book: {name}"
   ai_title: Create proposals with AI
   ai_description: Describe transactions, or ask to find an existing draft and attach an invoice. The AI can look up accounts, tax codes and matching journal entries.
@@ -24,6 +31,8 @@ assistant:
   example_note: Replace account codes with codes from this book. Use a unique sourceId for each transaction; repeating the same ID with changed content is rejected. Amounts are whole yen. Use empty attachmentPaths when there are no documents.
   link_example: 'To attach files to an existing draft, use a links item: {"sourceId":"link-001","entryId":"EXISTING_DRAFT_ID","attachmentPaths":["ABSOLUTE_PATH"]}. The entries array may be empty.'
   review_title: Review before saving
+  review_empty: There are no journal proposals to review yet. Enter text and validate it first.
+  open_text: Open text entry
   account: Account and tax code
   debit: Debit (JPY)
   credit: Credit (JPY)

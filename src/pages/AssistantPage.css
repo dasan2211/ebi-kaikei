@@ -1,6 +1,12 @@
 .assistant-page { display: grid; gap: 1rem; }
 .assistant-page > .page-heading, .assistant-page > .feature-note { margin-bottom: 0; }
 .assistant-page .feature-card { min-width: 0; padding: 1.4rem; }
+.assistant-tabs { position: sticky; inset-block-start: var(--assistant-tabs-top, 4.5rem); z-index: var(--z-raised); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .25rem; min-width: 0; padding: .4rem; border: var(--rule-thin) solid var(--color-rule); border-radius: var(--radius-sm); background: var(--color-paper); }
+.assistant-tab { min-width: 0; padding: .55rem .35rem; border: var(--rule-thin) solid transparent; border-radius: var(--radius-xs); color: var(--color-ink-soft); background: transparent; font: inherit; font-weight: 650; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+.assistant-tab[aria-selected="true"] { border-color: var(--color-accent-rule); color: var(--color-accent-strong); background: var(--color-surface); }
+.assistant-tab:disabled { cursor: wait; }
+.assistant-tabpanel[hidden] { display: none; }
+.assistant-processing { margin: 0; color: var(--color-ink-soft); }
 .assistant-fields { border: 0; padding: 0; margin: 1rem 0 0; display: grid; gap: 1rem; min-width: 0; }
 .assistant-fields label:not(.assistant-check), .assistant-config { display: grid; gap: .4rem; min-width: 0; }
 .assistant-fields input:not([type=checkbox]), .assistant-fields textarea, .assistant-fields select, .assistant-config textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .7rem; font: inherit; border: 1px solid var(--line); border-radius: .5rem; color: inherit; background: var(--field); }
@@ -18,3 +24,7 @@
 .assistant-schema { margin-top: 1rem; }
 .assistant-schema pre { overflow-x: auto; padding: 1rem; background: var(--field); }
 .assistant-schema summary { cursor: pointer; }
+
+@media (max-width: 59.99rem) {
+  .assistant-tabs { inset-block-start: 0; }
+}

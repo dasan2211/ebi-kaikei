@@ -65,19 +65,85 @@ function audit(page: Page, info: TestInfo) {
   };
 }
 
+async function selectAssistantTab(page: Page, locale: TestLocale, tab: "ai" | "text" | "review" | "settings" | "mcp") {
+  await page.getByRole("tab", { name: text(locale, `assistant.tabs.${tab}`), exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: text(locale, `assistant.tabs.${tab}`), exact: true })).toBeVisible();
+}
+
 test("assisted entry and document proposal review", async ({ page }, info) => {
   const locale = localeFor(info);
   const checks = audit(page, info);
   await navigate(page, locale, "assistant");
   await expect(page.getByLabel(text(locale, "assistant.model"))).toHaveValue("fixture-model");
   await checks.capture("assistant-input");
+  await selectAssistantTab(page, locale, "settings");
+  await checks.capture("assistant-settings");
+  await selectAssistantTab(page, locale, "text");
   await page.getByLabel(text(locale, "assistant.content"), { exact: true }).fill("{}");
+  await checks.capture("assistant-text");
   await page.getByRole("button", { name: text(locale, "assistant.preview"), exact: true }).click();
   await expect(page.locator(".assistant-review")).toBeVisible();
+  await expect(page.getByRole("tab", { name: text(locale, "assistant.tabs.review"), exact: true })).toHaveAttribute("aria-selected", "true");
   await checks.capture("assistant-review");
+  await selectAssistantTab(page, locale, "mcp");
   await page.getByRole("button", { name: text(locale, "assistant.enable_mcp"), exact: true }).click();
   await expect(page.getByLabel(text(locale, "assistant.mcp_config"))).toContainText("mcpServers");
   await checks.capture("assistant-mcp");
+  checks.verify();
+});
+
+test("assistant task tabs preserve inputs with dark appearance and remain accessible while scrolling", async ({ page }, info) => {
+  const locale = localeFor(info);
+  const checks = audit(page, info);
+  await navigate(page, locale, "assistant");
+  const aiTab = page.getByRole("tab", { name: text(locale, "assistant.tabs.ai"), exact: true });
+  await expect(aiTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toHaveCount(1);
+  await selectAssistantTab(page, locale, "settings");
+  const model = page.getByLabel(text(locale, "assistant.model"), { exact: true });
+  await expect(model).toHaveValue("fixture-model");
+  await model.fill("pending-model");
+  await selectAssistantTab(page, locale, "ai");
+  await page.getByLabel(text(locale, "assistant.prompt"), { exact: true }).fill("Keep my unsaved invoice instructions");
+  await page.getByLabel(text(locale, "assistant.evidence_paths"), { exact: true }).fill("/fixture/invoices/keep.pdf");
+  await page.getByRole("checkbox", { name: text(locale, "assistant.consent"), exact: true }).check();
+  await page.getByRole("checkbox", { name: text(locale, "assistant.send_contents"), exact: true }).check();
+  // Header text/font changes can alter its height. The tabbar must use the
+  // measured header height rather than assuming a fixed 72px offset.
+  await page.addStyleTag({ content: ".topbar { min-height: 6rem; }" });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(async () => {
+    const header = await page.locator(".topbar").boundingBox();
+    const tabs = await page.getByRole("tablist", { name: text(locale, "assistant.tabs.label") }).boundingBox();
+    return Math.abs(tabs!.y - (header!.y + header!.height));
+  }).toBeLessThanOrEqual(2);
+  await expect(aiTab).toBeInViewport();
+  await selectAssistantTab(page, locale, "text");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(2);
+  await page.getByLabel(text(locale, "assistant.content"), { exact: true }).fill('{"version":1,"entries":[]}');
+  await selectAssistantTab(page, locale, "settings");
+  await expect(model).toHaveValue("pending-model");
+  await checks.capture("assistant-tabs-settings");
+  await selectAssistantTab(page, locale, "mcp");
+  await expect(page.getByRole("button", { name: text(locale, "assistant.enable_mcp"), exact: true })).toBeDisabled();
+  await checks.capture("assistant-tabs-mcp");
+  await selectAssistantTab(page, locale, "review");
+  await expect(page.getByText(text(locale, "assistant.review_empty"), { exact: true })).toBeVisible();
+  await checks.capture("assistant-tabs-empty-review");
+  await page.getByRole("button", { name: text(locale, "assistant.open_text"), exact: true }).click();
+  await expect(page.getByRole("textbox", { name: text(locale, "assistant.content"), exact: true })).toHaveValue('{"version":1,"entries":[]}');
+  await selectAssistantTab(page, locale, "ai");
+  await expect(page.getByRole("textbox", { name: text(locale, "assistant.prompt"), exact: true })).toHaveValue("Keep my unsaved invoice instructions");
+  await expect(page.getByRole("textbox", { name: text(locale, "assistant.evidence_paths"), exact: true })).toHaveValue("/fixture/invoices/keep.pdf");
+  await expect(page.getByRole("checkbox", { name: text(locale, "assistant.consent"), exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: text(locale, "assistant.send_contents"), exact: true })).toBeChecked();
+  await aiTab.focus();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: text(locale, "assistant.tabs.mcp"), exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(aiTab).toBeFocused();
+  await checks.capture("assistant-tabs-ai");
+  await page.screenshot({ path: info.outputPath("assistant-task-tabs.png"), animations: "disabled" });
   checks.verify();
 });
 
