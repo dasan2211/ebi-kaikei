@@ -476,6 +476,8 @@ tbody tr:hover { background: var(--surface-hover); }
 .appearance-setting-row strong { color: var(--ink); }
 .appearance-setting-row select { min-width: 180px; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--field); cursor: pointer; }
 .settings-action-row .primary-button { flex: 0 0 auto; }
+.database-location-row { border-top: 1px solid var(--line); }
+.database-location-actions { min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .book-settings-list { display: grid; padding: 8px 26px; }
 .book-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--line); }
 .book-settings-row:last-child { border-bottom: 0; }

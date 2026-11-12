@@ -226,6 +226,18 @@ export function revealDatabaseFile(): Promise<void> {
   return invoke<void>("reveal_database_file");
 }
 
+export function selectDatabaseDirectory(): Promise<string | null> {
+  return invoke<string | null>("select_database_directory");
+}
+
+export function scheduleDatabaseRelocation(destinationDirectory: string): Promise<DatabaseInfo> {
+  return invoke<DatabaseInfo>("schedule_database_relocation", { destinationDirectory });
+}
+
+export function cancelDatabaseRelocation(): Promise<DatabaseInfo> {
+  return invoke<DatabaseInfo>("cancel_database_relocation");
+}
+
 export function listBackups(): Promise<BackupFile[]> {
   return invoke<BackupFile[]>("list_backups");
 }

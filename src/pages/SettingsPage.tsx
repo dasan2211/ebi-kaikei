@@ -10,6 +10,9 @@ import {
   createBackup,
   getAutomaticBackupSettings,
   getDatabaseInfo,
+  selectDatabaseDirectory,
+  scheduleDatabaseRelocation,
+  cancelDatabaseRelocation,
   importSelectedJournalCsv,
   listAutomaticBackups,
   listBackups,
@@ -70,6 +73,8 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [databaseMessage, setDatabaseMessage] = useState<string | null>(null);
   const [revealing, setRevealing] = useState(false);
+  const [databaseLocationBusy, setDatabaseLocationBusy] = useState(false);
+  const [databaseLocationError, setDatabaseLocationError] = useState<string | null>(null);
   const [backups, setBackups] = useState<BackupFile[]>([]);
   const [automaticBackups, setAutomaticBackups] = useState<BackupFile[]>([]);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -159,6 +164,33 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
       setDatabaseError(errorText(reason));
     } finally {
       setRevealing(false);
+    }
+  }
+
+  async function handleChangeDatabaseLocation() {
+    setDatabaseLocationBusy(true);
+    setDatabaseLocationError(null);
+    setDatabaseMessage(null);
+    try {
+      const destination = await selectDatabaseDirectory();
+      if (!destination || !window.confirm(t("settings.database.confirm_location_change", { directory: destination }))) return;
+      setDatabase(await scheduleDatabaseRelocation(destination));
+    } catch (reason) {
+      setDatabaseLocationError(errorText(reason));
+    } finally {
+      setDatabaseLocationBusy(false);
+    }
+  }
+
+  async function handleCancelDatabaseLocation() {
+    setDatabaseLocationBusy(true);
+    setDatabaseLocationError(null);
+    try {
+      setDatabase(await cancelDatabaseRelocation());
+    } catch (reason) {
+      setDatabaseLocationError(errorText(reason));
+    } finally {
+      setDatabaseLocationBusy(false);
     }
   }
 
@@ -550,20 +582,30 @@ export function SettingsPage({ bookId, fiscalYear = Number(todayLocalDate().slic
             <div><p>{t("settings.database.kicker")}</p><h2>{t("settings.database.title")}</h2><small>{t("settings.database.description")}</small></div>
           </header>
           {databaseError ? <p className="error-banner" role="alert">{t("settings.database.error", { error: databaseError })}</p> : null}
+          {databaseLocationError || database?.locationError ? <p className="error-banner" role="alert">{t("settings.database.change_error", { error: databaseLocationError ?? database?.locationError ?? "" })}</p> : null}
           {!database && !databaseError ? <p className="settings-loading" role="status">{t("settings.database.loading")}</p> : null}
           {database ? (
             <div className="database-details">
               <div><span>{t("settings.database.file_name")}</span><strong>{database.fileName}</strong></div>
               <div><span>{t("settings.database.size")}</span><strong>{formatFileSize(database.sizeBytes, locale)}</strong></div>
               <div className="database-path"><span>{t("settings.database.path")}</span><code>{database.path}</code></div>
+              {database.pendingPath ? <div className="database-path"><span>{t("settings.database.pending_location")}</span><code>{database.pendingPath}</code></div> : null}
             </div>
           ) : null}
           <div className="settings-action-row">
             <p><strong>{t("settings.database.warning_title")}</strong><small>{t("settings.database.warning")}</small></p>
-            <button className="primary-button" type="button" disabled={!database || revealing} onClick={handleReveal}>
+            <button className="primary-button" type="button" disabled={!database || revealing || databaseLocationBusy} onClick={handleReveal}>
               <span aria-hidden="true">↗</span>{t(revealing ? "settings.database.opening" : "settings.database.reveal")}
             </button>
           </div>
+          <div className="settings-action-row database-location-row">
+            <p><small>{t("settings.database.change_note")}</small></p>
+            <div className="database-location-actions">
+              <button className="secondary-button" type="button" disabled={!database || revealing || databaseLocationBusy} onClick={() => void handleChangeDatabaseLocation()}>{t(databaseLocationBusy ? "settings.database.changing_location" : "settings.database.change_location")}</button>
+              {database?.pendingPath ? <button className="secondary-button" type="button" disabled={databaseLocationBusy} onClick={() => void handleCancelDatabaseLocation()}>{t("settings.database.cancel_location_change")}</button> : null}
+            </div>
+          </div>
+          {database?.pendingPath ? <p className="settings-message" role="status">{t("settings.database.pending_note")}</p> : null}
           {databaseMessage ? <p className="settings-message" role="status">{databaseMessage}</p> : null}
         </article>
 

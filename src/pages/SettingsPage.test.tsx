@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../i18n/context", () => ({
   useI18n: () => ({ locale: "ja", setLocale: mocks.setLocale, t: (key: string, params?: Record<string, string | number>) => {
     if (key === "settings.backup.last_error") return `${key}: ${params?.error ?? ""}`;
+    if (key === "settings.database.change_error") return `${key}: ${params?.error ?? ""}`;
     if (key === "settings.backup.last_success") return `${key}: ${params?.date ?? ""}`;
     return key;
   } })

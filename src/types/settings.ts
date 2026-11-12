@@ -3,6 +3,8 @@ export type DatabaseInfo = {
   fileName: string;
   sizeBytes: number;
   testProfile?: string | null;
+  pendingPath?: string | null;
+  locationError?: string | null;
 };
 
 export type BackupFile = {
