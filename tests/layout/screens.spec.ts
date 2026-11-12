@@ -81,6 +81,72 @@ test("assisted entry and document proposal review", async ({ page }, info) => {
   checks.verify();
 });
 
+async function checkAssistantCheckboxAlignment(page: Page) {
+  const measurements = await page.locator(".assistant-check").evaluateAll(labels => labels.map(label => {
+    const input = label.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const text = label.querySelector("span")!;
+    const inputBox = input.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const firstLine = [...range.getClientRects()].find(rect => rect.width > 0 && rect.height > 0)!;
+    return {
+      width: inputBox.width, height: inputBox.height,
+      textStart: firstLine.left, inputEnd: inputBox.right,
+      centerOffset: Math.abs(inputBox.top + inputBox.height / 2 - (firstLine.top + firstLine.height / 2))
+    };
+  }));
+  expect(measurements).toHaveLength(2);
+  for (const measurement of measurements) {
+    expect(measurement.width).toBeGreaterThanOrEqual(12);
+    expect(measurement.height).toBeLessThanOrEqual(24);
+    expect(Math.abs(measurement.width - measurement.height)).toBeLessThanOrEqual(2);
+    expect(measurement.centerOffset).toBeLessThanOrEqual(4);
+    expect(measurement.textStart).toBeGreaterThan(measurement.inputEnd);
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`assistant checkbox alignment and label/keyboard interaction in ${theme} theme`, async ({ page }, info) => {
+    const locale = localeFor(info);
+    await navigate(page, locale, "assistant");
+    await expect(page.getByLabel(text(locale, "assistant.model"))).toHaveValue("fixture-model");
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await page.evaluate(() => document.fonts.ready);
+    await checkAssistantCheckboxAlignment(page);
+    const consent = page.getByRole("checkbox", { name: text(locale, "assistant.consent"), exact: true });
+    const contents = page.getByRole("checkbox", { name: text(locale, "assistant.send_contents"), exact: true });
+    const generate = page.getByRole("button", { name: text(locale, "assistant.generate"), exact: true });
+    await page.getByLabel(text(locale, "assistant.prompt"), { exact: true }).fill("Sample invoice");
+    await expect(generate).toBeDisabled();
+    await page.getByText(text(locale, "assistant.consent"), { exact: true }).click();
+    await expect(consent).toBeChecked();
+    await expect(generate).toBeEnabled();
+    await page.getByText(text(locale, "assistant.send_contents"), { exact: true }).click();
+    await expect(contents).toBeChecked();
+    await consent.focus();
+    await page.keyboard.press("Space");
+    await expect(consent).not.toBeChecked();
+    await expect(generate).toBeDisabled();
+    await page.keyboard.press("Space");
+    await expect(consent).toBeChecked();
+    await contents.focus();
+    await page.keyboard.press("Space");
+    await expect(contents).not.toBeChecked();
+    await checkAssistantCheckboxAlignment(page);
+    await page.locator(".assistant-page > .feature-card").first().screenshot({ path: info.outputPath(`assistant-checkboxes-${theme}.png`), animations: "disabled" });
+  });
+}
+
+test.describe("coarse pointer", () => {
+  test.use({ hasTouch: true });
+  test("assistant checkbox alignment remains compact with touch input", async ({ page }, info) => {
+    await navigate(page, localeFor(info), "assistant");
+    await expect(page.getByLabel(text(localeFor(info), "assistant.model"))).toHaveValue("fixture-model");
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await checkAssistantCheckboxAlignment(page);
+  });
+});
+
 test("dashboard and help dialog", async ({ page }, info) => {
   const checks = audit(page, info);
   await expect(page.locator("#dashboard-title")).toBeVisible();

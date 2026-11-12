@@ -35,3 +35,13 @@ test("detects overlapping controls in separate panels", async ({ page }) => {
   await page.setContent('<div data-layout-test style="position:relative;height:100px"><div class="feature-card" style="position:absolute;top:0;left:0"><button style="width:110px;min-height:44px">First</button></div><div class="feature-card" style="position:absolute;top:0;left:0"><button style="width:110px;min-height:44px">Second</button></div></div>');
   expect((await inspectLayout(page)).map(issue => issue.kind)).toContain("overlapping-controls");
 });
+
+test("detects stretched native checkboxes and radio buttons", async ({ page }) => {
+  await page.setContent('<div data-layout-test><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" style="width:16px;height:44px;margin:0"><span>Consent to send the proposal</span></label><label style="display:flex;gap:8px"><input type="radio" style="width:44px;height:16px;margin:0"><span>Selected option</span></label></div>');
+  expect((await inspectLayout(page)).filter(issue => issue.kind === "stretched-choice-control")).toHaveLength(2);
+});
+
+test("allows square choice controls and multiline consent labels", async ({ page }) => {
+  await page.setContent('<div data-layout-test><label style="display:flex;align-items:flex-start;gap:8px;width:200px;font:16px/24px sans-serif"><input type="checkbox" style="width:16px;height:16px;flex:none;margin:4px 0 0"><span>This consent description wraps naturally over multiple lines.</span></label><label><input type="radio" style="width:16px;height:16px"> Selected option</label></div>');
+  expect(await inspectLayout(page)).toEqual([]);
+});
