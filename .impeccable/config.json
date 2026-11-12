@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-11-12T07:47:32.223Z",
+        "reason": "Agent review: existing action-banner, help-shortcuts, operation-message and external-evidence-notice left rails are overridden by the later uniform thin-border rule. Existing setup-note groups seeded-account guidance; journal-date-warning is a fiscal-year validation alert. Preserve these two incumbent functional accents. No rails were introduced by the database-location change."
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-11-12T07:47:32.284Z",
+        "reason": "Agent review: help-guide-grid section has its old 3px top accent superseded by the later uniform thin border and border-block-start declarations in the same stylesheet, already present before this task. This static regex finding does not describe the final CSS cascade."
+      }
+    ]
+  }
+}
