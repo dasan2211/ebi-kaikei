@@ -70,7 +70,7 @@ it("ホームの各操作に装飾アイコンと文字ラベルを表示し、�
     ["勘定科目", "accounts"], ["設定・バックアップ", "settings"]
   ] as const;
   for (const [label, id] of destinations) {
-    const button = screen.getByRole("button", { name: label, exact: true });
+    const button = screen.getByRole("button", { name: label });
     const svg = button.querySelector(".dashboard-command-glyph svg");
     expect(svg).toHaveAttribute("aria-hidden", "true");
     expect(svg).toHaveAttribute("focusable", "false");

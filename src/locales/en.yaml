@@ -127,17 +127,6 @@ navigation:
   attachments: Documents
   accounts: Chart of accounts
   settings: Settings & backup
-  glyphs:
-    dashboard: H
-    journal: N
-    assistant: AI
-    journal_book: J
-    ledger: G
-    trial_balance: T
-    closing: C
-    attachments: D
-    accounts: A
-    settings: S
 
 sidebar:
   open_local_settings: Open settings and backup

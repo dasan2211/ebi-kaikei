@@ -88,7 +88,7 @@ for (const locale of ["ja", "en"] as const) {
     const destinations = ["dashboard", "journal", "assistant", "journal-book", "ledger", "trial-balance", "closing", "attachments", "accounts"] as const;
     for (const id of destinations) {
       const label = translate(locale, `navigation.${id.replaceAll("-", "_")}`);
-      const button = screen.getByRole("button", { name: label, exact: true });
+      const button = screen.getByRole("button", { name: label });
       const svg = button.querySelector(".nav-glyph svg");
       expect(svg).toHaveAttribute("viewBox", "0 0 24 24");
       expect(svg).toHaveAttribute("aria-hidden", "true");
@@ -99,7 +99,7 @@ for (const locale of ["ja", "en"] as const) {
       await user.click(button);
       expect(onNavigate).toHaveBeenLastCalledWith(id);
     }
-    const settings = screen.getByRole("button", { name: translate(locale, "sidebar.open_local_settings"), exact: true });
+    const settings = screen.getByRole("button", { name: translate(locale, "sidebar.open_local_settings") });
     expect(settings.querySelector(".nav-glyph svg")).toHaveAttribute("aria-hidden", "true");
     await user.click(settings);
     expect(onNavigate).toHaveBeenLastCalledWith("settings");
@@ -109,8 +109,8 @@ for (const locale of ["ja", "en"] as const) {
 
 it("shows the selected destination's same icon in the header", () => {
   renderAppShell(vi.fn(), 2026, "journal");
-  const journal = screen.getByRole("button", { name: "仕訳を入力", exact: true });
-  const home = screen.getByRole("button", { name: "ホーム", exact: true });
+  const journal = screen.getByRole("button", { name: "仕訳を入力" });
+  const home = screen.getByRole("button", { name: "ホーム" });
   const icon = journal.querySelector(".nav-glyph svg");
   expect(icon).toBeInTheDocument();
   expect(document.querySelector(".page-context .nav-glyph svg")?.innerHTML).toBe(icon?.innerHTML);
@@ -139,4 +139,24 @@ it("keeps icon-only year and help controls labelled and keyboard accessible", as
   help.focus();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("dialog")).toBeVisible();
+});
+
+it.each([1900, 9999])("keeps the year boundary icon button disabled in %i", async (year) => {
+  const user = userEvent.setup();
+  const onFiscalYearChange = vi.fn();
+  renderAppShell(vi.fn(), year, "dashboard", onFiscalYearChange);
+  const button = screen.getByRole("button", { name: year === 1900 ? "前年度へ" : "次年度へ" });
+  expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(button).toBeDisabled();
+  await user.click(button);
+  expect(onFiscalYearChange).not.toHaveBeenCalled();
+});
+
+it("uses the settings icon and current-page state when settings is active", () => {
+  renderAppShell(vi.fn(), 2026, "settings");
+  const settings = screen.getByRole("button", { name: "設定・バックアップを開く" });
+  expect(settings).toHaveAttribute("aria-current", "page");
+  const icon = settings.querySelector(".nav-glyph svg");
+  expect(icon).toHaveAttribute("focusable", "false");
+  expect(document.querySelector(".page-context .nav-glyph svg")?.innerHTML).toBe(icon?.innerHTML);
 });

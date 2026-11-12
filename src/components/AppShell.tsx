@@ -1,31 +1,32 @@
 import { useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, CircleHelp } from "lucide-react";
 import { useI18n } from "../i18n/context";
 import { fiscalYearTranslationParams } from "../lib/fiscal-year";
 import { todayLocalDate } from "../lib/local-date";
 import type { Book } from "../types/book";
 import { HelpDialog } from "./HelpDialog";
+import { NavigationIcon } from "./NavigationIcon";
 
 export type PageId = "dashboard" | "accounts" | "journal" | "journal-book" | "ledger" | "trial-balance" | "closing" | "attachments" | "assistant" | "settings";
 
 type NavigationItem = {
   id: PageId;
   labelKey: string;
-  glyphKey: string;
 };
 
 const navigation: NavigationItem[] = [
-  { id: "dashboard", labelKey: "navigation.dashboard", glyphKey: "navigation.glyphs.dashboard" },
-  { id: "journal", labelKey: "navigation.journal", glyphKey: "navigation.glyphs.journal" },
-  { id: "assistant", labelKey: "navigation.assistant", glyphKey: "navigation.glyphs.assistant" },
-  { id: "journal-book", labelKey: "navigation.journal_book", glyphKey: "navigation.glyphs.journal_book" },
-  { id: "ledger", labelKey: "navigation.ledger", glyphKey: "navigation.glyphs.ledger" },
-  { id: "trial-balance", labelKey: "navigation.trial_balance", glyphKey: "navigation.glyphs.trial_balance" },
-  { id: "closing", labelKey: "navigation.closing", glyphKey: "navigation.glyphs.closing" },
-  { id: "attachments", labelKey: "navigation.attachments", glyphKey: "navigation.glyphs.attachments" },
-  { id: "accounts", labelKey: "navigation.accounts", glyphKey: "navigation.glyphs.accounts" }
+  { id: "dashboard", labelKey: "navigation.dashboard" },
+  { id: "journal", labelKey: "navigation.journal" },
+  { id: "assistant", labelKey: "navigation.assistant" },
+  { id: "journal-book", labelKey: "navigation.journal_book" },
+  { id: "ledger", labelKey: "navigation.ledger" },
+  { id: "trial-balance", labelKey: "navigation.trial_balance" },
+  { id: "closing", labelKey: "navigation.closing" },
+  { id: "attachments", labelKey: "navigation.attachments" },
+  { id: "accounts", labelKey: "navigation.accounts" }
 ];
 
-const settingsNavigation: NavigationItem = { id: "settings", labelKey: "navigation.settings", glyphKey: "navigation.glyphs.settings" };
+const settingsNavigation: NavigationItem = { id: "settings", labelKey: "navigation.settings" };
 
 type Props = {
   activeBook: Book;
@@ -89,9 +90,9 @@ export function AppShell({
               {isCurrentFiscalYear ? <span className="current-fiscal-year-badge">{t("sidebar.current_fiscal_year")}</span> : null}
             </div>
             <div className={isCurrentFiscalYear ? "year-switcher current" : "year-switcher"}>
-              <button type="button" aria-label={t("sidebar.previous_year")} disabled={fiscalYear <= 1900} onClick={() => onFiscalYearChange(fiscalYear - 1)}>‹</button>
+              <button type="button" aria-label={t("sidebar.previous_year")} disabled={fiscalYear <= 1900} onClick={() => onFiscalYearChange(fiscalYear - 1)}><ChevronLeft size={18} strokeWidth={1.8} aria-hidden="true" focusable="false" /></button>
               <strong aria-current={isCurrentFiscalYear ? "date" : undefined} aria-live="polite">{t("topbar.fiscal_year", fiscalYearParams)}</strong>
-              <button type="button" aria-label={t("sidebar.next_year")} disabled={fiscalYear >= 9999} onClick={() => onFiscalYearChange(fiscalYear + 1)}>›</button>
+              <button type="button" aria-label={t("sidebar.next_year")} disabled={fiscalYear >= 9999} onClick={() => onFiscalYearChange(fiscalYear + 1)}><ChevronRight size={18} strokeWidth={1.8} aria-hidden="true" focusable="false" /></button>
             </div>
           </div>
           {bookError ? <span className="sidebar-context-error" role="alert">{t("books.switch_error")}</span> : null}
@@ -107,7 +108,7 @@ export function AppShell({
               aria-label={t(item.labelKey)}
               aria-current={activePage === item.id ? "page" : undefined}
             >
-              <span className="nav-glyph" aria-hidden="true">{t(item.glyphKey)}</span>
+              <span className="nav-glyph" aria-hidden="true"><NavigationIcon page={item.id} /></span>
               <span>{t(item.labelKey)}</span>
             </button>
           ))}
@@ -120,16 +121,16 @@ export function AppShell({
           aria-label={t("sidebar.open_local_settings")}
           aria-current={activePage === "settings" ? "page" : undefined}
         >
-          <span className="nav-glyph" aria-hidden="true">{t("navigation.glyphs.settings")}</span>
+          <span className="nav-glyph" aria-hidden="true"><NavigationIcon page="settings" /></span>
           <span>{t("navigation.settings")}</span>
-          <span className="sidebar-foot-arrow" aria-hidden="true">›</span>
+          <span className="sidebar-foot-arrow" aria-hidden="true"><ChevronRight size={16} strokeWidth={1.8} aria-hidden="true" focusable="false" /></span>
         </button>
       </aside>
 
       <main className="main-content">
         <header className="topbar">
           <div className="page-context">
-            <span className="nav-glyph" aria-hidden="true">{activeNavigation ? t(activeNavigation.glyphKey) : ""}</span>
+            <span className="nav-glyph" aria-hidden="true">{activeNavigation ? <NavigationIcon page={activeNavigation.id} /> : null}</span>
             <span>
               <small>{activeBook.name}</small>
               <strong>{activeNavigation ? t(activeNavigation.labelKey) : ""}</strong>
@@ -145,7 +146,7 @@ export function AppShell({
               aria-expanded={isHelpOpen}
               onClick={() => setIsHelpOpen(true)}
             >
-              ?
+              <CircleHelp size={18} strokeWidth={1.8} aria-hidden="true" focusable="false" />
             </button>
           </div>
         </header>

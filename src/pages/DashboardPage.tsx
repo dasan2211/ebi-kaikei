@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import type { PageId } from "../components/AppShell";
+import { NavigationIcon } from "../components/NavigationIcon";
 import { useI18n } from "../i18n/context";
 import { formatYen } from "../lib/money";
 import { getDashboardSummary } from "../lib/tauri";
@@ -9,17 +11,16 @@ type DashboardDestination = Exclude<PageId, "dashboard">;
 
 const dashboardDestinations: Array<{
   id: DashboardDestination;
-  glyphKey: string;
   labelKey: string;
 }> = [
-  { id: "journal", glyphKey: "navigation.glyphs.journal", labelKey: "navigation.journal" },
-  { id: "journal-book", glyphKey: "navigation.glyphs.journal_book", labelKey: "navigation.journal_book" },
-  { id: "ledger", glyphKey: "navigation.glyphs.ledger", labelKey: "navigation.ledger" },
-  { id: "trial-balance", glyphKey: "navigation.glyphs.trial_balance", labelKey: "navigation.trial_balance" },
-  { id: "closing", glyphKey: "navigation.glyphs.closing", labelKey: "navigation.closing" },
-  { id: "attachments", glyphKey: "navigation.glyphs.attachments", labelKey: "navigation.attachments" },
-  { id: "accounts", glyphKey: "navigation.glyphs.accounts", labelKey: "navigation.accounts" },
-  { id: "settings", glyphKey: "navigation.glyphs.settings", labelKey: "navigation.settings" }
+  { id: "journal", labelKey: "navigation.journal" },
+  { id: "journal-book", labelKey: "navigation.journal_book" },
+  { id: "ledger", labelKey: "navigation.ledger" },
+  { id: "trial-balance", labelKey: "navigation.trial_balance" },
+  { id: "closing", labelKey: "navigation.closing" },
+  { id: "attachments", labelKey: "navigation.attachments" },
+  { id: "accounts", labelKey: "navigation.accounts" },
+  { id: "settings", labelKey: "navigation.settings" }
 ];
 
 type Props = {
@@ -119,9 +120,9 @@ export function DashboardPage({ bookId, fiscalYear, onNavigate, onStartJournal }
                 onClick={() => navigate(destination.id)}
               >
                 <span className="dashboard-command-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                <span className="dashboard-command-glyph" aria-hidden="true">{t(destination.glyphKey)}</span>
+                <span className="dashboard-command-glyph" aria-hidden="true"><NavigationIcon page={destination.id} /></span>
                 <strong>{t(destination.labelKey)}</strong>
-                <span className="dashboard-command-arrow" aria-hidden="true">→</span>
+                <span className="dashboard-command-arrow" aria-hidden="true"><ArrowRight size={18} strokeWidth={1.8} aria-hidden="true" focusable="false" /></span>
               </button>
             ))}
           </div>

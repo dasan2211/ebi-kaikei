@@ -1041,6 +1041,22 @@ textarea[data-state="success"] {
   font-size: 0.625rem;
 }
 
+.navigation-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.sidebar-foot .nav-glyph {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.year-switcher button,
+.topbar .icon-button {
+  display: grid;
+  place-items: center;
+}
+
 .sidebar-foot {
   margin-block-start: var(--space-md);
 }

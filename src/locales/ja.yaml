@@ -127,17 +127,6 @@ navigation:
   attachments: 証憑
   accounts: 勘定科目
   settings: 設定・バックアップ
-  glyphs:
-    assistant: AI
-    dashboard: 今
-    journal: 入
-    journal_book: 仕
-    ledger: 元
-    trial_balance: 試
-    closing: 決
-    attachments: 証
-    accounts: 科
-    settings: 設
 
 sidebar:
   open_local_settings: 設定・バックアップを開く
