@@ -56,7 +56,24 @@ pub fn reveal_database_file(path: &Path) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::database_info;
+    use super::{database_info, display_path};
+    use std::path::Path;
+
+    #[test]
+    fn windows_verbatim_drive_paths_are_readable() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Users\user\accounting.sqlite")),
+            r"C:\Users\user\accounting.sqlite"
+        );
+    }
+
+    #[test]
+    fn windows_verbatim_unc_paths_are_readable() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\server\share\accounting.sqlite")),
+            r"\\server\share\accounting.sqlite"
+        );
+    }
 
     #[test]
     fn database_info_returns_the_file_path_and_size() {

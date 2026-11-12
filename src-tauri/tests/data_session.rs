@@ -410,6 +410,41 @@ fn profile_webview_storage_symlink_to_normal_data_is_rejected() {
     );
 }
 
+#[test]
+fn database_relocation_can_be_scheduled_without_moving_open_data() {
+    let app_data = tempdir().expect("app data directory");
+    let destination = tempdir().expect("selected data directory");
+    let options = options(&[]).unwrap();
+    let session = Session::acquire(app_data.path(), &options).unwrap();
+    let original_database_path = session.database_path();
+
+    let pending = session
+        .schedule_relocation(destination.path())
+        .expect("schedule the selected directory for next startup");
+
+    assert_eq!(pending, destination.path().canonicalize().unwrap());
+    assert_eq!(session.pending_relocation().as_deref(), Some(pending.as_path()));
+    assert_eq!(session.database_path(), original_database_path);
+    assert!(!destination.path().join("accounting.sqlite").exists());
+}
+
+#[test]
+fn database_relocation_refuses_the_current_directory_and_occupied_targets() {
+    let app_data = tempdir().expect("app data directory");
+    let occupied = tempdir().expect("occupied destination");
+    std::fs::write(occupied.path().join("keep.txt"), b"unrelated user data")
+        .expect("create unrelated destination file");
+    let session = Session::acquire(app_data.path(), &options(&[]).unwrap()).unwrap();
+
+    assert!(session.schedule_relocation(session.directory()).is_err());
+    assert!(session.schedule_relocation(occupied.path()).is_err());
+    assert_eq!(
+        std::fs::read(occupied.path().join("keep.txt")).unwrap(),
+        b"unrelated user data"
+    );
+    assert!(session.pending_relocation().is_none());
+}
+
 #[cfg(windows)]
 #[test]
 fn profile_webview_storage_symlink_to_normal_data_is_rejected() {
