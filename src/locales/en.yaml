@@ -647,9 +647,11 @@ settings:
     automatic_empty: No automatic backups have been created yet.
     snapshot_title: Manual snapshots
     snapshot_description: Save a point in time manually. Automatic retention never deletes these snapshots.
-    create: Create snapshot
-    creating: Creating…
-    created: "Snapshot created: {fileName}"
+    now: Back up now
+    manual_description: Save all books and documents to the saved backup destination. This works when automatic backups are off, and automatic retention never deletes these manual snapshots.
+    save_destination_first: The backup destination has changed. Save the settings below before backing up.
+    creating: Backing up…
+    created: "Backup saved: {fileName}"
     error: "Backup operation failed: {error}"
     restore_error: "Restore failed: {error}"
     restore_busy: "Restoring the database. Please wait until the operation finishes."

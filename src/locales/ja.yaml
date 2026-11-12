@@ -647,9 +647,11 @@ settings:
     automatic_empty: 自動バックアップはまだありません。
     snapshot_title: 手動スナップショット
     snapshot_description: 必要な時点を手動で保存します。自動バックアップの世代整理では削除されません。
-    create: スナップショットを作成
-    creating: 作成中…
-    created: "スナップショットを作成しました: {fileName}"
+    now: 今すぐバックアップ
+    manual_description: すべての帳簿と証憑を、保存済みのバックアップ先へ手動で保存します。自動バックアップが無効でも実行でき、保持件数による自動削除はされません。
+    save_destination_first: バックアップ先を変更しています。先に下の設定を保存してください。
+    creating: バックアップ中…
+    created: "バックアップを保存しました: {fileName}"
     error: "バックアップ処理に失敗しました: {error}"
     restore_error: "復元に失敗しました: {error}"
     restore_busy: 復元中です。処理が終わるまでお待ちください。
