@@ -605,11 +605,11 @@ export async function installLayoutFixtures(
           case "run_automatic_backup":
             return { backup: null, error: null } satisfies AutomaticBackupRunResult;
           case "create_backup":
-            return appFixture.backups[0] satisfies BackupFile;
+            return { fileName: "ebi-kaikei-backup-manual-now.sqlite", createdAt: "2026-11-13T00:00:00.000Z", sizeBytes: 4096 } satisfies BackupFile;
           case "restore_backup":
             return { restoredFileName: String(args.fileName ?? appFixture.backups[0].fileName), safetyBackupFileName: "layout-safety-backup.zip", warning: null } satisfies RestoreResult;
           case "select_backup_directory":
-            return "[layout fixture backup directory]";
+            return "[layout fixture selected backup directory]";
           case "select_journal_csv":
             return { token: "layout-csv-token", fileName: "journal-layout-fixture.csv", preview: appFixture.csvImportPreview };
           case "import_selected_journal_csv":

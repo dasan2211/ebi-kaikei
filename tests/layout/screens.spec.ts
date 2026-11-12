@@ -372,6 +372,35 @@ test("settings, import preview and deletion dialogs", async ({ page }, info) => 
   checks.verify();
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test(`manual backup now in settings with ${theme} appearance`, async ({ page }, info) => {
+    const locale = localeFor(info);
+    const checks = audit(page, info);
+    await navigate(page, locale, "settings");
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const now = page.getByRole("button", { name: text(locale, "settings.backup.now"), exact: true });
+    await expect(now).toBeEnabled();
+    await page.getByRole("checkbox", { name: text(locale, "settings.backup.automatic_enabled"), exact: true }).uncheck();
+    await page.getByRole("button", { name: text(locale, "settings.backup.save_automatic"), exact: true }).click();
+    await expect(page.getByText(text(locale, "settings.backup.automatic_saved"), { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: text(locale, "settings.backup.choose_destination"), exact: true }).click();
+    await expect(now).toBeDisabled();
+    await expect(page.getByText(text(locale, "settings.backup.save_destination_first"), { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: text(locale, "settings.backup.save_automatic"), exact: true }).click();
+    await expect(now).toBeEnabled();
+    await now.click();
+    const fileName = "ebi-kaikei-backup-manual-now.sqlite";
+    await expect(page.getByText(text(locale, "settings.backup.created", { fileName }), { exact: true })).toBeVisible();
+    await expect(page.getByLabel(text(locale, "settings.backup.snapshot_list_label")).getByText(fileName, { exact: true })).toBeVisible();
+    await expect(page.getByLabel(text(locale, "settings.backup.automatic_list_label")).getByText(fileName, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: text(locale, "settings.backup.automatic_enabled"), exact: true })).not.toBeChecked();
+    await expect(now).toBeEnabled();
+    await checks.capture(`manual-backup-${theme}`);
+    await now.locator("..").screenshot({ path: info.outputPath(`backup-now-${theme}.png`), animations: "disabled" });
+    checks.verify();
+  });
+}
+
 test("appearance: dark theme and Mincho journal labels", async ({ page }, info) => {
   const checks = audit(page, info);
   await navigate(page, localeFor(info), "journal");
