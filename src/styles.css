@@ -1335,6 +1335,7 @@ textarea[data-state="success"] {
 }
 
 .dashboard-index {
+  container-type: inline-size;
   overflow: hidden;
 }
 
@@ -1641,14 +1642,19 @@ td {
   }
 }
 
-@media (min-width: 40rem) {
-  .main-navigation,
+@container (min-width: 36rem) {
   .dashboard-command-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .dashboard-command:nth-child(odd) {
     border-inline-end: var(--rule-thin) solid var(--color-rule-soft);
+  }
+}
+
+@media (min-width: 40rem) {
+  .main-navigation {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .summary-list {
