@@ -229,6 +229,52 @@ test("dashboard and help dialog", async ({ page }, info) => {
   checks.verify();
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test(`navigation icons with ${theme} ${theme === "dark" ? "appearance" : "theme"}`, async ({ page }, info) => {
+    const locale = localeFor(info);
+    const checks = audit(page, info);
+    const sidebarIcons = page.locator(".sidebar .nav-glyph svg");
+    await expect(sidebarIcons).toHaveCount(10);
+    for (const icon of await sidebarIcons.all()) {
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute("aria-hidden", "true");
+      await expect(icon).toHaveAttribute("focusable", "false");
+      const box = await icon.boundingBox();
+      expect(box!.width).toBe(18);
+      expect(box!.height).toBe(18);
+    }
+    const commands = page.locator(".dashboard-command-list");
+    await expect(commands.locator(".dashboard-command-glyph svg")).toHaveCount(8);
+    for (const key of ["journal", "journal_book", "ledger", "trial_balance", "closing", "attachments", "accounts", "settings"]) {
+      const label = text(locale, `navigation.${key}`);
+      const command = commands.getByRole("button", { name: label, exact: true });
+      const sidebarButton = key === "settings" ? page.locator(".sidebar-foot") : page.locator(".main-navigation").getByRole("button", { name: label, exact: true });
+      const commandIcon = await command.locator(".navigation-icon").innerHTML();
+      expect(commandIcon).toBe(await sidebarButton.locator(".navigation-icon").innerHTML());
+      await expect(command).toHaveAccessibleName(label);
+      const labelLines = await command.locator("strong").evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).length;
+      });
+      expect(labelLines, `${label} should remain readable beside its icon`).toBeLessThanOrEqual(2);
+    }
+    await checks.capture(`navigation-home-${theme}`);
+    await page.screenshot({ path: info.outputPath(`navigation-icons-${theme}.png`), fullPage: true, animations: "disabled" });
+    const journal = page.locator(".main-navigation").getByRole("button", { name: text(locale, "navigation.journal"), exact: true });
+    await journal.focus();
+    await page.keyboard.press("Enter");
+    await expect(journal).toHaveAttribute("aria-current", "page");
+    expect(await page.locator(".page-context .navigation-icon").innerHTML()).toBe(await journal.locator(".navigation-icon").innerHTML());
+    await checks.capture(`navigation-journal-${theme}`);
+    await page.locator(".sidebar-foot").click();
+    await expect(page.locator(".sidebar-foot")).toHaveAttribute("aria-current", "page");
+    expect(await page.locator(".page-context .navigation-icon").innerHTML()).toBe(await page.locator(".sidebar-foot .navigation-icon").innerHTML());
+    await checks.capture(`navigation-settings-${theme}`);
+    checks.verify();
+  });
+}
+
 test("account list and editor", async ({ page }, info) => {
   const locale = localeFor(info);
   const checks = audit(page, info);
