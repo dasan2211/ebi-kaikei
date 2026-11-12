@@ -214,6 +214,12 @@ test("settings, import preview and deletion dialogs", async ({ page }, info) => 
   await navigate(page, locale, "settings");
   await expect(page.locator(".automatic-backup-fields")).toBeVisible();
   await checks.capture("settings");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: text(locale, "settings.database.change_location"), exact: true }).click();
+  await expect(page.getByText(text(locale, "settings.database.pending_note"), { exact: true })).toBeVisible();
+  await checks.capture("pending-database-location");
+  await page.getByRole("button", { name: text(locale, "settings.database.cancel_location_change"), exact: true }).click();
+  await expect(page.getByText(text(locale, "settings.database.pending_note"), { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: text(locale, "settings.import.file"), exact: true }).click();
   await expect(page.locator(".import-preview")).toBeVisible();
   await checks.capture("csv-preview");

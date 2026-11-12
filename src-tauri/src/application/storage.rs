@@ -9,6 +9,8 @@ pub struct DatabaseInfo {
     pub file_name: String,
     pub size_bytes: u64,
     pub test_profile: Option<String>,
+    pub pending_path: Option<String>,
+    pub location_error: Option<String>,
 }
 
 pub fn database_info(path: &Path) -> AppResult<DatabaseInfo> {
@@ -19,11 +21,33 @@ pub fn database_info(path: &Path) -> AppResult<DatabaseInfo> {
         .ok_or_else(|| AppError::Validation("データベースファイル名を取得できません".into()))?;
 
     Ok(DatabaseInfo {
-        path: path.to_string_lossy().into_owned(),
+        path: display_path(path),
         file_name: file_name.to_owned(),
         size_bytes: metadata.len(),
         test_profile: None,
+        pending_path: None,
+        location_error: None,
     })
+}
+
+/// Keep canonical paths for filesystem operations while hiding the Windows
+/// verbatim-path marker from users of the desktop UI.
+pub fn display_path(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    if let Some(unc_path) = value.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc_path}");
+    }
+    if let Some(path) = value.strip_prefix(r"\\?\") {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == 0x5c
+        {
+            return path.to_owned();
+        }
+    }
+    value.into_owned()
 }
 
 pub fn reveal_database_file(path: &Path) -> AppResult<()> {
@@ -32,7 +56,7 @@ pub fn reveal_database_file(path: &Path) -> AppResult<()> {
     #[cfg(target_os = "windows")]
     {
         Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
+            .arg(format!("/select,{}", display_path(path)))
             .spawn()?;
     }
 

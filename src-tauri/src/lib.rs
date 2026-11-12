@@ -6,6 +6,10 @@ pub mod error;
 pub mod repository;
 
 use database::{open_database, Database};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tauri::Manager;
 
 fn report_startup_error(message: String) -> Box<dyn std::error::Error> {
@@ -34,19 +38,45 @@ pub fn run() {
                     Ok(options) => options,
                     Err(error) => return Err(report_startup_error(error.to_string())),
                 };
-            let session = match application::session::Session::acquire(&app_data_dir, &options) {
+            let mut session = match application::session::Session::acquire(&app_data_dir, &options)
+            {
                 Ok(session) => session,
                 Err(error) => return Err(report_startup_error(error.to_string())),
             };
-            let database_path = session.database_path();
-            let mut recovery_connection = rusqlite::Connection::open(&database_path)?;
-            application::backup::recover_pending_restore(&mut recovery_connection, &database_path)
-                .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+            let mut database_path = session.database_path();
+            let existed_before_recovery = sqlite_file_presence(&database_path);
+            let mut recovery_connection = match rusqlite::Connection::open(&database_path) {
+                Ok(connection) => connection,
+                Err(error) => {
+                    cleanup_recovery_created_files(&database_path, &existed_before_recovery);
+                    return Err(Box::<dyn std::error::Error>::from(error));
+                }
+            };
+            let recovery_result = application::backup::recover_pending_restore(
+                &mut recovery_connection,
+                &database_path,
+            )
+            .and_then(|()| session.validate_database_after_recovery(&recovery_connection));
+            if let Err(error) = recovery_result {
+                drop(recovery_connection);
+                cleanup_recovery_created_files(&database_path, &existed_before_recovery);
+                return Err(Box::<dyn std::error::Error>::from(error.to_string()));
+            }
             drop(recovery_connection);
-            let connection = open_database(&database_path)
+            let mut connection = open_database(&database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
             application::attachments::recover_deletions(&connection, &database_path)
                 .map_err(|error| Box::<dyn std::error::Error>::from(error.to_string()))?;
+            match session.apply_pending_relocation(&connection) {
+                Ok(Some(relocated_connection)) => {
+                    connection = relocated_connection;
+                    database_path = session.database_path();
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    session.record_relocation_error(&error.to_string());
+                }
+            }
             let database = Database::new(connection, database_path)
                 .with_test_profile(session.test_profile().map(str::to_owned));
             let mut windows_to_create = Vec::new();
@@ -119,6 +149,9 @@ pub fn run() {
             commands::export_general_ledger_csv,
             commands::export_trial_balance_csv,
             commands::get_database_info,
+            commands::select_database_directory,
+            commands::schedule_database_relocation,
+            commands::cancel_database_relocation,
             commands::reveal_database_file,
             commands::list_backups,
             commands::list_automatic_backups,
@@ -150,4 +183,31 @@ pub fn run() {
         ])
         .run(context)
         .unwrap_or_else(|error| eprintln!("EBI Kaikei failed to start or stopped: {error}"));
+}
+
+fn sqlite_sidecar_paths(database_path: &Path) -> [PathBuf; 3] {
+    ["-wal", "-shm", "-journal"].map(|suffix| {
+        let mut path = database_path.as_os_str().to_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    })
+}
+
+fn sqlite_file_presence(database_path: &Path) -> (bool, [bool; 3]) {
+    let sidecars = sqlite_sidecar_paths(database_path);
+    (database_path.exists(), sidecars.map(|path| path.exists()))
+}
+
+fn cleanup_recovery_created_files(database_path: &Path, existed_before: &(bool, [bool; 3])) {
+    if !existed_before.0 {
+        let _ = fs::remove_file(database_path);
+    }
+    for (path, existed) in sqlite_sidecar_paths(database_path)
+        .into_iter()
+        .zip(existed_before.1)
+    {
+        if !existed {
+            let _ = fs::remove_file(path);
+        }
+    }
 }

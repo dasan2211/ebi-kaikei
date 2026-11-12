@@ -954,14 +954,70 @@ pub async fn export_trial_balance_csv(
 }
 
 #[tauri::command]
-pub async fn get_database_info(database: State<'_, Database>) -> Result<DatabaseInfo, String> {
+pub async fn get_database_info(
+    database: State<'_, Database>,
+    session: State<'_, crate::application::session::Session>,
+) -> Result<DatabaseInfo, String> {
     let database = database.inner().clone();
+    let (pending_path, location_error) = session.database_location_status();
     run_blocking(move || {
         let mut info = storage::database_info(&database.path).map_err(|error| error.to_string())?;
         info.test_profile = database.test_profile.clone();
+        info.pending_path = pending_path;
+        info.location_error = location_error;
         Ok(info)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn select_database_directory(
+    database: State<'_, Database>,
+) -> Result<Option<String>, String> {
+    let initial_directory = database.path.parent().map(std::path::Path::to_path_buf);
+    run_blocking(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("データベースの保存先を選択 / Select database location");
+        if let Some(directory) = initial_directory {
+            dialog = dialog.set_directory(directory);
+        }
+        Ok(dialog
+            .pick_folder()
+            .map(|path| storage::display_path(&path)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn schedule_database_relocation(
+    database: State<'_, Database>,
+    session: State<'_, crate::application::session::Session>,
+    destination_directory: String,
+) -> Result<DatabaseInfo, String> {
+    let destination = std::path::PathBuf::from(destination_directory);
+    session
+        .schedule_relocation(&destination)
+        .map_err(|error| error.to_string())?;
+    let database = database.inner();
+    let mut info = storage::database_info(&database.path).map_err(|error| error.to_string())?;
+    info.test_profile = database.test_profile.clone();
+    (info.pending_path, info.location_error) = session.database_location_status();
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn cancel_database_relocation(
+    database: State<'_, Database>,
+    session: State<'_, crate::application::session::Session>,
+) -> Result<DatabaseInfo, String> {
+    session
+        .cancel_relocation()
+        .map_err(|error| error.to_string())?;
+    let database = database.inner();
+    let mut info = storage::database_info(&database.path).map_err(|error| error.to_string())?;
+    info.test_profile = database.test_profile.clone();
+    (info.pending_path, info.location_error) = session.database_location_status();
+    Ok(info)
 }
 
 #[tauri::command]

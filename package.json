@@ -13,6 +13,7 @@
     "test:layout": "playwright test",
     "test:native": "node tests/native/smoke.mjs",
     "test:native:assistant": "node tests/native/smoke.mjs --assistant",
+    "test:native:storage": "node tests/native/smoke.mjs --storage",
     "test:coverage": "vitest run --coverage",
     "tauri": "tauri"
   },

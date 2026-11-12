@@ -259,6 +259,52 @@ pub fn restore_from_directories(
 /// Recover an interrupted restore before exposing the database to normal use.
 /// A prepared operation rolls back from its safety snapshot; a committed operation
 /// only retries cleanup and keeps the newly restored database.
+pub fn can_recover_missing_database(database_path: &Path) -> AppResult<bool> {
+    let committed_path = committed_restore_marker_path(database_path)?;
+    if checked_restore_marker_file(&committed_path)?.is_some() {
+        // A committed restore must already have a usable live database. It only
+        // needs cleanup, so it cannot justify creating a missing database.
+        return Ok(false);
+    }
+
+    let prepared_path = restore_marker_path(database_path)?;
+    let Some(bytes) = checked_restore_marker_file(&prepared_path)? else {
+        return Ok(false);
+    };
+    let marker: RestoreMarker = serde_json::from_slice(&bytes).map_err(|error| {
+        AppError::Validation(format!("Invalid restore recovery marker: {error}"))
+    })?;
+    validate_restore_marker(database_path, &marker)?;
+    if !matches!(marker.phase, RestorePhase::Prepared) {
+        return Ok(false);
+    }
+    let safety_metadata = fs::symlink_metadata(&marker.safety_backup_path)?;
+    if super::session::is_file_link(&marker.safety_backup_path, &safety_metadata)
+        || !safety_metadata.is_file()
+    {
+        return Err(AppError::Validation(
+            "The restore safety database is not a regular private file".into(),
+        ));
+    }
+    let normalized_safety = normalize_backup_source(&marker.safety_backup_path)?;
+    let safety_attachments = backup_attachment_directory(&marker.safety_backup_path);
+    validate_backup_bundle_with_attachments(&normalized_safety.path, &safety_attachments)?;
+    Ok(true)
+}
+
+fn checked_restore_marker_file(path: &Path) -> AppResult<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if super::session::is_file_link(path, &metadata) || !metadata.is_file() => {
+            Err(AppError::Validation(
+                "Invalid restore recovery marker file".into(),
+            ))
+        }
+        Ok(_) => Ok(Some(fs::read(path)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub fn recover_pending_restore(connection: &mut Connection, database_path: &Path) -> AppResult<()> {
     let result = recover_pending_restore_inner(connection, database_path);
     if result.is_err() {
@@ -1209,6 +1255,8 @@ mod tests {
             "invalid recovery marker: {marker:#?}"
         );
         write_restore_marker(&database_path, &marker).expect("write recovery marker");
+        assert!(can_recover_missing_database(&database_path)
+            .expect("validate prepared restore and legacy safety snapshot"));
 
         recover_pending_restore(&mut connection, &database_path).expect("recover pending restore");
 
@@ -1230,5 +1278,93 @@ mod tests {
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read original safety version");
         assert_eq!(safety_version, 16);
+    }
+
+    #[test]
+    fn relocated_prepared_restore_repairs_missing_or_zero_byte_live_database_before_validation() {
+        use crate::application::{
+            relocation::{save_settings, LocationSettings},
+            session::{Session, SessionOptions},
+        };
+
+        for zero_byte_live_database in [false, true] {
+            let control = tempfile::tempdir().expect("control directory");
+            let data = tempfile::tempdir().expect("relocated data directory");
+            let data_directory = data
+                .path()
+                .canonicalize()
+                .expect("canonical data directory");
+            let database_path = data_directory.join("accounting.sqlite");
+            let mut connection = open_database(&database_path).expect("open database");
+            initial_setup::complete(&mut connection, "en").expect("complete setup");
+            let original_name: String = connection
+                .query_row(
+                    "SELECT name FROM accounts WHERE id = 'account-cash'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("read original account");
+            let attachments = attachment_directory(&database_path).expect("attachments path");
+            fs::create_dir_all(&attachments).expect("create attachment directory");
+            fs::write(attachments.join("old.pdf"), b"old attachment").expect("write attachment");
+            let backups = backup_directory(&database_path).expect("backup directory");
+            let safety =
+                create_with_prefix(&connection, &database_path, &backups, PRE_RESTORE_PREFIX)
+                    .expect("create safety snapshot");
+            let source = create_in_directory(&connection, &database_path, &backups)
+                .expect("create source backup");
+            let normalized_source_path =
+                backups.join(".ebi-kaikei-restore-recovery-test.tmp.sqlite");
+            fs::copy(backups.join(&source.file_name), &normalized_source_path)
+                .expect("copy normalized source");
+            let marker = RestoreMarker {
+                database_path: absolute_path(&database_path).expect("absolute database path"),
+                source_path: absolute_path(&backups.join(&source.file_name))
+                    .expect("absolute source path"),
+                normalized_source_path: absolute_path(&normalized_source_path)
+                    .expect("absolute normalized source path"),
+                safety_backup_path: absolute_path(&backups.join(&safety.file_name))
+                    .expect("absolute safety path"),
+                live_attachments_path: absolute_path(&attachments)
+                    .expect("absolute live attachment path"),
+                restore_stage_path: data_directory.join(".attachments-restore-recovery-test"),
+                previous_attachments_path: data_directory
+                    .join(".attachments-previous-recovery-test"),
+                had_previous_attachments: true,
+                phase: RestorePhase::Prepared,
+            };
+            write_restore_marker(&database_path, &marker).expect("write prepared marker");
+            drop(connection);
+            if zero_byte_live_database {
+                fs::write(&database_path, []).expect("write empty live database");
+            } else {
+                fs::remove_file(&database_path).expect("remove live database");
+            }
+
+            save_settings(
+                control.path(),
+                &LocationSettings {
+                    active_directory: Some(data_directory),
+                    ..Default::default()
+                },
+            )
+            .expect("configure relocated data directory");
+            let session = Session::acquire(control.path(), &SessionOptions::default())
+                .expect("defer preflight only for recoverable prepared restore");
+            let mut recovered = Connection::open(&database_path).expect("open recovery target");
+            recover_pending_restore(&mut recovered, &database_path)
+                .expect("recover prepared restore");
+            session
+                .validate_database_after_recovery(&recovered)
+                .expect("validate repaired database before migrations");
+            let recovered_name: String = recovered
+                .query_row(
+                    "SELECT name FROM accounts WHERE id = 'account-cash'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("read recovered account");
+            assert_eq!(recovered_name, original_name);
+        }
     }
 }

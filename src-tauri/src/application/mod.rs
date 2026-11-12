@@ -10,5 +10,6 @@ pub mod journal_cleanup;
 pub mod mcp_bridge;
 pub mod native_files;
 pub mod performance_data;
+pub mod relocation;
 pub mod session;
 pub mod storage;

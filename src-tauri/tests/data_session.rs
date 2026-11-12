@@ -423,7 +423,10 @@ fn database_relocation_can_be_scheduled_without_moving_open_data() {
         .expect("schedule the selected directory for next startup");
 
     assert_eq!(pending, destination.path().canonicalize().unwrap());
-    assert_eq!(session.pending_relocation().as_deref(), Some(pending.as_path()));
+    assert_eq!(
+        session.pending_relocation().as_deref(),
+        Some(pending.as_path())
+    );
     assert_eq!(session.database_path(), original_database_path);
     assert!(!destination.path().join("accounting.sqlite").exists());
 }

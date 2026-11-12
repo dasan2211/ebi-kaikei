@@ -81,7 +81,7 @@ async function ensureServer() {
   }, 15_000);
 }
 
-async function openApp(stage, selectedProfile = profile) {
+async function openApp(stage, selectedProfile = profile, expectedDirectory = join(output, "test-profiles", selectedProfile)) {
   let port;
   for (let candidate = 9224; candidate <= 9264; candidate++) {
     if (!await listening(candidate)) { port = candidate; break; }
@@ -99,7 +99,7 @@ async function openApp(stage, selectedProfile = profile) {
   const call = (command, args = {}) => page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
   const info = await call("get_database_info");
   assert.equal(info.testProfile, selectedProfile);
-  assert.equal(normalize(info.path), normalize(join(output, "test-profiles", selectedProfile, "accounting.sqlite")));
+  assert.equal(normalize(info.path), normalize(join(expectedDirectory, "accounting.sqlite")));
   await expect(page.locator(".test-profile-banner")).toContainText(selectedProfile);
   return { child, browser, page, call, profile: selectedProfile };
 }
@@ -259,6 +259,63 @@ async function verifyAssistant(app) {
   } finally { await new Promise((done) => provider.close(done)); }
 }
 
+async function verifyStorage(app) {
+  const destination = join(output, runId, "accounting-data");
+  const cancelledDestination = join(output, runId, "cancelled-data");
+  const unavailableDestination = join(output, runId, "occupied-data");
+  await mkdir(destination, { recursive: true });
+  await mkdir(cancelledDestination, { recursive: true });
+  await mkdir(unavailableDestination, { recursive: true });
+  const initialInfo = await app.call("get_database_info");
+  assert.ok(!initialInfo.path.startsWith("\\\\?\\"), "The UI path must not expose the Windows verbatim prefix.");
+  const entryId = await app.call("save_draft_entry", { bookId, request: draft("Storage migration persistence", 2300) });
+  await app.call("post_journal_entry", { bookId, entryId });
+  const document = await app.call("add_attachment", { bookId, entryId, originalName: "relocation.pdf", data: [...pdf] });
+  const backupSettings = await app.call("get_automatic_backup_settings");
+  await app.call("save_automatic_backup_settings", { settings: {
+    enabled: false, intervalMinutes: backupSettings.intervalMinutes,
+    retentionCount: backupSettings.retentionCount, destinationDirectory: backupSettings.destinationDirectory
+  } });
+  const backup = await app.call("create_backup");
+  const assistantSettings = await app.call("get_assistant_settings");
+  await app.call("save_assistant_settings", { settings: { ...assistantSettings, model: "storage-smoke-model" } });
+  const scheduled = await app.call("schedule_database_relocation", { destinationDirectory: destination });
+  assert.equal(scheduled.path, initialInfo.path, "The live database must stay put until next startup.");
+  assert.equal(normalize(scheduled.pendingPath), normalize(join(destination, "accounting.sqlite")));
+  await closeApp(app);
+
+  app = await openApp("storage-02-relocated", profile, destination);
+  assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 1);
+  assert.equal((await app.call("list_attachments", { bookId }))[0].id, document.id);
+  const [documentName] = await readdir(join(destination, "attachments"));
+  assert.equal(hash(await readFile(join(destination, "attachments", documentName))), hash(pdf));
+  assert.ok((await app.call("list_backups")).some((item) => item.fileName === backup.fileName));
+  assert.equal(normalize((await app.call("get_automatic_backup_settings")).destinationDirectory), normalize(join(destination, "backups")));
+  assert.equal((await app.call("get_assistant_settings")).model, "storage-smoke-model");
+  assert.equal(await app.page.evaluate(() => window.localStorage.getItem("native-smoke-marker")), "isolated");
+  assert.ok((await readFile(join(dataDirectory, "accounting.sqlite"))).length > 0, "Retain the original database for safety.");
+  console.log("PASS native relocation preserves journal, evidence, backups, AI settings and WebView storage");
+
+  await app.call("save_draft_entry", { bookId, request: draft("Write after location change", 4400) });
+  await app.call("schedule_database_relocation", { destinationDirectory: cancelledDestination });
+  assert.equal((await app.call("cancel_database_relocation")).pendingPath, null);
+  await closeApp(app);
+  app = await openApp("storage-03-restart-cancelled", profile, destination);
+  assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 2);
+  assert.equal((await app.call("get_database_info")).pendingPath, null);
+  console.log("PASS native writes persist at new location and cancelled moves stay cancelled");
+
+  await app.call("schedule_database_relocation", { destinationDirectory: unavailableDestination });
+  await writeFile(join(unavailableDestination, "keep.txt"), "unrelated user file");
+  await closeApp(app);
+  app = await openApp("storage-04-failed-move", profile, destination);
+  assert.ok((await app.call("get_database_info")).locationError, "A failed scheduled move must be surfaced.");
+  assert.equal((await app.call("list_journal_book", { bookId, request: filter })).total, 2);
+  assert.equal(await readFile(join(unavailableDestination, "keep.txt"), "utf8"), "unrelated user file");
+  await closeApp(app);
+  console.log("PASS native failed move retains current database and unrelated target files");
+}
+
 let postedId, draftId, attachmentId, attachmentName, backupName;
 try {
   await ensureServer();
@@ -268,7 +325,9 @@ try {
   await app.page.reload();
   await expect(app.page.locator(".app-shell")).toBeVisible();
   await app.page.evaluate(() => window.localStorage.setItem("native-smoke-marker", "isolated"));
-  if (process.argv.includes("--assistant")) {
+  if (process.argv.includes("--storage")) {
+    await verifyStorage(app);
+  } else if (process.argv.includes("--assistant")) {
     await verifyAssistant(app);
     await closeApp(app);
   } else {

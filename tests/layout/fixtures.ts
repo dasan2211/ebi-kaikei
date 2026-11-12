@@ -327,6 +327,12 @@ export async function installLayoutFixtures(
     let nextEntryId = 1;
     let assistantSettings = { baseUrl: "https://api.openai.com/v1", model: "fixture-model", apiKeyEnv: "EBI_KAIKEI_AI_API_KEY", allowedRoots: ["/fixture/invoices"] };
     let assistantBridgeEnabled = false;
+    let pendingDatabasePath: string | null = null;
+    const databaseInfo = (): DatabaseInfo => ({
+      path: appFixture.testProfile ? `C:\\Users\\layout-fixture\\Accounting test data\\test-profiles\\${appFixture.testProfile}\\accounting.sqlite` : "[layout fixture database]",
+      fileName: "ebi-kaikei-layout-fixture.sqlite", sizeBytes: 2_097_152,
+      testProfile: appFixture.testProfile ?? null, pendingPath: pendingDatabasePath
+    });
     const noDeletion: JournalDeletionResult = { deletedEntryCount: 0, deletedAttachmentCount: 0, failedAttachmentFileCount: 0 };
     const noCsvResult: CsvImportResult = { importedEntryCount: appFixture.csvImportPreview.entryCount, importedLineCount: appFixture.csvImportPreview.lineCount };
     const accountForLine = (accountId: string) => appFixture.accounts.find((account) => account.id === accountId) ?? appFixture.accounts[0];
@@ -577,7 +583,15 @@ export async function installLayoutFixtures(
           case "set_accounting_period":
             return { bookId: String(args.bookId ?? bookState.activeBookId), fiscalYear: typeof args.fiscalYear === "number" ? args.fiscalYear : appFixture.fiscalYear, isClosed: Boolean(args.isClosed) } satisfies AccountingPeriod;
           case "get_database_info":
-            return { path: appFixture.testProfile ? `C:\\Users\\layout-fixture\\Accounting test data\\test-profiles\\${appFixture.testProfile}\\accounting.sqlite` : "[layout fixture database]", fileName: "ebi-kaikei-layout-fixture.sqlite", sizeBytes: 2_097_152, testProfile: appFixture.testProfile ?? null } satisfies DatabaseInfo;
+            return databaseInfo();
+          case "select_database_directory":
+            return "D:\\Accounting Records\\事業の会計データと領収書・請求書\\EBI Kaikei\\Long folder name for storage layout verification";
+          case "schedule_database_relocation":
+            pendingDatabasePath = `${String(args.destinationDirectory)}\\accounting.sqlite`;
+            return databaseInfo();
+          case "cancel_database_relocation":
+            pendingDatabasePath = null;
+            return databaseInfo();
           case "list_backups":
           case "list_automatic_backups":
             return appFixture.backups;

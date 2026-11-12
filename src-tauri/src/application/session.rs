@@ -3,6 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, Metadata, OpenOptions},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 const PROFILE_DIRECTORY: &str = "test-profiles";
@@ -80,10 +81,14 @@ impl SessionOptions {
 /// The lock file is intentionally persistent: deleting a lock file can allow
 /// another process to lock a different inode at the same path.
 pub struct Session {
+    /// Stable application-data root that owns the profile lock, location
+    /// pointer, and (for test profiles) isolated WebView storage.
     directory: PathBuf,
     database_path: PathBuf,
     test_profile: Option<String>,
+    location_settings: Mutex<super::relocation::LocationSettings>,
     _lock_file: File,
+    _data_lock_file: Option<File>,
 }
 
 impl Session {
@@ -158,47 +163,39 @@ impl Session {
             None => canonical_root,
         };
 
-        let lock_path = directory.join(LOCK_FILE);
-        validate_private_file(&lock_path, &directory, LOCK_FILE)?;
-        let lock_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
-            .map_err(|error| {
-                session_io_error(
-                    "データ保存先を使用できません。別のアプリが使用中でないか、保存先とアクセス権を確認してください。",
-                    "Could not open the data-directory lock. Check whether another app is using it and verify the directory permissions.",
-                    error,
-                )
-            })?;
-
-        validate_open_file(&lock_file, &lock_path, &directory, LOCK_FILE)?;
-
-        match lock_file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(AppError::Validation(
-                    "このデータ保存先は別の EBI Kaikei プロセスが使用中です。先にもう一方を終了するか、別のテストプロファイルを指定してください。 / This data directory is already in use by another EBI Kaikei process. Close the other process first or select a different test profile.".into(),
-                ));
-            }
-            Err(std::fs::TryLockError::Error(error)) => {
-                return Err(session_io_error(
-                    "データ保存先をロックできません。アクセス権と保存先の状態を確認してください。",
-                    "Could not lock the data directory. Check the directory permissions and storage status.",
-                    error,
-                ));
-            }
+        let lock_file = open_directory_lock(&directory)?;
+        let location_settings = super::relocation::load_settings(&directory)?;
+        let data_directory = match location_settings.active_directory.as_deref() {
+            Some(configured) => super::relocation::canonical_directory(configured)?,
+            None => directory.clone(),
+        };
+        let data_lock_file = if data_directory == directory {
+            None
+        } else {
+            Some(open_directory_lock(&data_directory)?)
+        };
+        let database_path = data_directory.join(DATABASE_FILE);
+        validate_private_file(&database_path, &data_directory, DATABASE_FILE)?;
+        let requires_initialized_database =
+            data_directory != directory || location_settings.pending_directory.is_some();
+        let can_recover_missing_database = requires_initialized_database
+            && super::backup::can_recover_missing_database(&database_path)?;
+        if data_directory != directory && !database_path.is_file() && !can_recover_missing_database
+        {
+            return Err(AppError::Validation(
+                "設定したデータベースの保存先を利用できません。元の場所へは切り替えず、データを変更していません。保存先を接続してから再起動するか、保存先の設定を修正してください。 / The configured database is unavailable. The app did not switch to an older database or modify data. Reconnect the selected location or repair the saved location setting before restarting.".into(),
+            ));
         }
-
-        let database_path = directory.join(DATABASE_FILE);
-        validate_private_file(&database_path, &directory, DATABASE_FILE)?;
+        if requires_initialized_database && !can_recover_missing_database {
+            validate_initialized_database(&database_path)?;
+        }
         Ok(Self {
             directory,
             database_path,
             test_profile: options.test_profile.clone(),
+            location_settings: Mutex::new(location_settings),
             _lock_file: lock_file,
+            _data_lock_file: data_lock_file,
         })
     }
 
@@ -212,6 +209,155 @@ impl Session {
 
     pub fn test_profile(&self) -> Option<&str> {
         self.test_profile.as_deref()
+    }
+
+    pub fn pending_database_path(&self) -> Option<PathBuf> {
+        self.location_settings
+            .lock()
+            .ok()?
+            .pending_directory
+            .as_ref()
+            .map(|directory| directory.join(DATABASE_FILE))
+    }
+
+    pub fn pending_relocation(&self) -> Option<PathBuf> {
+        self.location_settings
+            .lock()
+            .ok()?
+            .pending_directory
+            .clone()
+    }
+
+    pub fn location_error(&self) -> Option<String> {
+        self.location_settings.lock().ok()?.location_error.clone()
+    }
+
+    pub fn database_location_status(&self) -> (Option<String>, Option<String>) {
+        self.location_settings
+            .lock()
+            .map(|settings| {
+                (
+                    settings.pending_directory.as_ref().map(|directory| {
+                        super::storage::display_path(&directory.join(DATABASE_FILE))
+                    }),
+                    settings.location_error.clone(),
+                )
+            })
+            .unwrap_or((None, None))
+    }
+
+    /// Validate a configured or pending source after interrupted restore
+    /// recovery has had a chance to repair it, but before normal migrations run.
+    pub fn validate_database_after_recovery(
+        &self,
+        connection: &rusqlite::Connection,
+    ) -> AppResult<()> {
+        let settings = self.location_settings.lock().map_err(|_| AppError::State)?;
+        if settings.active_directory.is_some() || settings.pending_directory.is_some() {
+            validate_initialized_connection(connection)?;
+        }
+        Ok(())
+    }
+
+    pub fn schedule_relocation(&self, destination: &Path) -> AppResult<PathBuf> {
+        let destination = super::relocation::canonical_directory(destination)?;
+        let current = self
+            .database_path
+            .parent()
+            .expect("database path always has a directory");
+        if destination == current
+            || destination.starts_with(current)
+            || current.starts_with(&destination)
+            || destination == self.directory
+            || destination.starts_with(&self.directory)
+            || self.directory.starts_with(&destination)
+        {
+            return Err(AppError::Validation(
+                "データベースの現在の保存先と重なるフォルダーは選択できません。 / Select a folder separate from the current database location.".into(),
+            ));
+        }
+
+        super::relocation::require_empty_destination(&destination)?;
+        let destination_lock = open_directory_lock(&destination)?;
+        super::relocation::require_empty_locked_destination(&destination)?;
+        super::relocation::mark_location(&destination)?;
+        super::relocation::sync_directory(&destination)?;
+
+        let mut settings = self.location_settings.lock().map_err(|_| AppError::State)?;
+        let previous = settings.clone();
+        settings.pending_directory = Some(destination.clone());
+        settings.location_error = None;
+        if let Err(error) = super::relocation::save_settings(&self.directory, &settings) {
+            *settings = previous;
+            drop(destination_lock);
+            return Err(error);
+        }
+        Ok(destination)
+    }
+
+    pub fn cancel_relocation(&self) -> AppResult<()> {
+        let mut settings = self.location_settings.lock().map_err(|_| AppError::State)?;
+        let previous = settings.clone();
+        settings.pending_directory = None;
+        settings.location_error = None;
+        if let Err(error) = super::relocation::save_settings(&self.directory, &settings) {
+            *settings = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Apply a selected destination after recovery has made the source
+    /// database and managed attachment directory consistent at startup.
+    pub fn apply_pending_relocation(
+        &mut self,
+        source: &rusqlite::Connection,
+    ) -> AppResult<Option<rusqlite::Connection>> {
+        let settings = self
+            .location_settings
+            .lock()
+            .map_err(|_| AppError::State)?
+            .clone();
+        let Some(pending_directory) = settings.pending_directory.as_deref() else {
+            return Ok(None);
+        };
+        let destination = super::relocation::canonical_directory(pending_directory)?;
+        let current = self.database_path.parent().expect("database directory");
+        if destination == current
+            || destination.starts_with(current)
+            || current.starts_with(&destination)
+            || destination == self.directory
+            || destination.starts_with(&self.directory)
+            || self.directory.starts_with(&destination)
+        {
+            return Err(AppError::Validation(
+                "保存先が現在の場所と重なるため、データを移動できません。 / The selected folder overlaps the current location, so the data could not be moved.".into(),
+            ));
+        }
+        super::relocation::require_empty_destination(&destination)?;
+        let destination_lock = open_directory_lock(&destination)?;
+        super::relocation::require_empty_locked_destination(&destination)?;
+        let new_connection = super::relocation::copy_database(
+            source,
+            &self.database_path,
+            &destination,
+            &self.directory,
+            settings,
+        )?;
+        self.database_path = destination.join(DATABASE_FILE);
+        self._data_lock_file = Some(destination_lock);
+        let mut current_settings = self.location_settings.lock().map_err(|_| AppError::State)?;
+        current_settings.active_directory = Some(destination);
+        current_settings.pending_directory = None;
+        current_settings.location_error = None;
+        Ok(Some(new_connection))
+    }
+
+    pub fn record_relocation_error(&self, error: &str) {
+        if let Ok(mut settings) = self.location_settings.lock() {
+            settings.location_error = Some(error.to_owned());
+            let _ = super::relocation::save_settings(&self.directory, &settings);
+        }
     }
 
     /// Create and validate an isolated per-window WebView data directory.
@@ -268,7 +414,84 @@ fn ensure_private_directory(parent: &Path, name: &str) -> AppResult<PathBuf> {
     Ok(resolved_path)
 }
 
-fn validate_private_file(path: &Path, directory: &Path, file_name: &str) -> AppResult<()> {
+fn open_directory_lock(directory: &Path) -> AppResult<File> {
+    let lock_path = directory.join(LOCK_FILE);
+    validate_private_file(&lock_path, directory, LOCK_FILE)?;
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| {
+            session_io_error(
+                "データ保存先を使用できません。別のアプリが使用中でないか、保存先とアクセス権を確認してください。",
+                "Could not open the data-directory lock. Check whether another app is using it and verify the directory permissions.",
+                error,
+            )
+        })?;
+    validate_open_file(&lock_file, &lock_path, directory, LOCK_FILE)?;
+    match lock_file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Err(AppError::Validation(
+                "このデータ保存先は別の EBI Kaikei プロセスが使用中です。先にもう一方を終了するか、別の保存先を選択してください。 / This data directory is already in use by another EBI Kaikei process. Close the other process first or choose a different location.".into(),
+            ));
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(session_io_error(
+                "データ保存先をロックできません。アクセス権と保存先の状態を確認してください。",
+                "Could not lock the data directory. Check the directory permissions and storage status.",
+                error,
+            ));
+        }
+    }
+    Ok(lock_file)
+}
+
+fn validate_initialized_database(path: &Path) -> AppResult<()> {
+    use rusqlite::{Connection, OpenFlags};
+
+    let invalid = || {
+        AppError::Validation(
+            "設定した保存先に初期化済みのEBI Kaikeiデータベースがありません。選択した保存先を確認してください。データを変更していません。 / The selected location does not contain an initialized EBI Kaikei database. Check the selected folder; no data was changed.".into(),
+        )
+    };
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| invalid())?;
+    validate_initialized_connection(&connection)
+}
+
+fn validate_initialized_connection(connection: &rusqlite::Connection) -> AppResult<()> {
+    let invalid = || {
+        AppError::Validation(
+            "設定した保存先に初期化済みのEBI Kaikeiデータベースがありません。選択した保存先を確認してください。データを変更していません。 / The selected location does not contain an initialized EBI Kaikei database. Check the selected folder; no data was changed.".into(),
+        )
+    };
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|_| invalid())?;
+    if !(1..=crate::database::LATEST_SCHEMA_VERSION).contains(&version) {
+        return Err(invalid());
+    }
+    let required_tables: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'journal_entries', 'app_settings')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| invalid())?;
+    if required_tables != 3 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_private_file(
+    path: &Path,
+    directory: &Path,
+    file_name: &str,
+) -> AppResult<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -315,10 +538,56 @@ fn validate_open_file(
             error,
         )
     })?;
-    if !metadata.is_file() || has_multiple_hard_links(path, &metadata) {
+    if !metadata.is_file() || has_multiple_hard_links_for_handle(file, &metadata) {
         return Err(profile_path_error());
     }
-    validate_private_file(path, directory, file_name)
+    let path_metadata = fs::symlink_metadata(path).map_err(|error| {
+        session_io_error(
+            "データ保存先のロックファイルを確認できません。保存先とアクセス権を確認してください。",
+            "Could not inspect the data-directory lock file. Check the data root and permissions.",
+            error,
+        )
+    })?;
+    if path_metadata.file_type().is_symlink()
+        || is_reparse_point(&path_metadata)
+        || !path_metadata.is_file()
+    {
+        return Err(profile_path_error());
+    }
+    let resolved_path = fs::canonicalize(path).map_err(|error| {
+        session_io_error(
+            "データ保存先のロックファイルを確定できません。保存先とアクセス権を確認してください。",
+            "Could not resolve the data-directory lock file. Check the data root and permissions.",
+            error,
+        )
+    })?;
+    if resolved_path.parent() != Some(directory)
+        || resolved_path.file_name() != Some(OsStr::new(file_name))
+    {
+        return Err(profile_path_error());
+    }
+    Ok(())
+}
+
+pub(super) fn is_file_link(path: &Path, metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink()
+        || is_reparse_point(metadata)
+        || has_multiple_hard_links(path, metadata)
+}
+
+pub(super) fn is_directory_link(_path: &Path, metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink() || is_reparse_point(metadata)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_metadata: &Metadata) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -351,6 +620,34 @@ fn has_multiple_hard_links(_path: &Path, _metadata: &Metadata) -> bool {
     // This desktop app currently targets Windows and Linux. On a future
     // platform without a standard link-count API, fail closed for existing
     // database/lock files rather than risk sharing production data.
+    true
+}
+
+#[cfg(unix)]
+fn has_multiple_hard_links_for_handle(file: &File, _metadata: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    file.metadata()
+        .map_or(true, |metadata| metadata.nlink() > 1)
+}
+
+#[cfg(windows)]
+fn has_multiple_hard_links_for_handle(file: &File, _metadata: &Metadata) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    // SAFETY: BY_HANDLE_FILE_INFORMATION is an output-only C struct, and the
+    // valid handle remains owned by `file` for the duration of the call.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `file.as_raw_handle()` is a live handle with the access granted
+    // by the existing lock-file open, and `info` is a writable output buffer.
+    let result = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    result == 0 || info.nNumberOfLinks != 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_multiple_hard_links_for_handle(_file: &File, _metadata: &Metadata) -> bool {
     true
 }
 
