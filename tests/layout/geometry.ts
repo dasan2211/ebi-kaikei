@@ -114,6 +114,16 @@ export async function inspectLayout(page: Page): Promise<LayoutIssue[]> {
         if (clippedBy) add("clipped-button-text", button, `Label is clipped by ${identify(clippedBy)}`);
       }
 
+      for (const choice of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]')) {
+        if (!visible(choice)) continue;
+        const box = choice.getBoundingClientRect();
+        const shorterSide = Math.min(box.width, box.height);
+        const longerSide = Math.max(box.width, box.height);
+        if (longerSide - shorterSide > tolerance && longerSide / shorterSide > 1.5) {
+          add("stretched-choice-control", choice, `${box.width.toFixed(1)} × ${box.height.toFixed(1)}px`);
+        }
+      }
+
       const controls = [...root.querySelectorAll<HTMLElement>('button, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(visible);
       for (const control of controls) {
         const boundary = control.closest(groupSelector);

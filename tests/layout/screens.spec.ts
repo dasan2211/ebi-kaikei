@@ -133,7 +133,13 @@ for (const theme of ["light", "dark"] as const) {
     await page.keyboard.press("Space");
     await expect(contents).not.toBeChecked();
     await checkAssistantCheckboxAlignment(page);
-    await page.locator(".assistant-page > .feature-card").first().screenshot({ path: info.outputPath(`assistant-checkboxes-${theme}.png`), animations: "disabled" });
+    await page.locator(".assistant-check").first().evaluate(label => label.scrollIntoView({ block: "center" }));
+    const clip = await page.locator(".assistant-check").evaluateAll(labels => {
+      const first = labels[0].getBoundingClientRect();
+      const last = labels[labels.length - 1].getBoundingClientRect();
+      return { x: first.left - 4, y: first.top - 4, width: first.width + 8, height: last.bottom - first.top + 8 };
+    });
+    await page.screenshot({ clip, path: info.outputPath(`assistant-checkboxes-${theme}.png`), animations: "disabled" });
   });
 }
 

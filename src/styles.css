@@ -558,7 +558,9 @@ tbody tr:hover { background: var(--surface-hover); }
 .feature-note { margin: 0; padding: 13px 24px; border-top: 1px solid var(--line); color: var(--muted); background: var(--surface-muted); font-size: var(--text-caption); line-height: 1.7; }
 .compact-form { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)); align-items: end; gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--line); }
 .compact-form label, .attachment-form label { display: grid; gap: 6px; color: var(--muted); font-size: var(--text-small); font-weight: 700; letter-spacing: .05em; }
-.compact-form input, .compact-form select, .attachment-form input, .attachment-form select { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--field); font-size: 13px; }
+.compact-form input:where(:not([type="checkbox"]):not([type="radio"])), .compact-form select, .attachment-form input:where(:not([type="checkbox"]):not([type="radio"])), .attachment-form select { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--field); font-size: 13px; }
+.compact-form .choice-field { display: flex; align-items: center; gap: 8px; min-height: 2.75rem; }
+.compact-form .choice-field input { width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
 .compact-form .primary-button { min-height: 38px; }
 .reconciliation-form { grid-template-columns: minmax(220px, 1.3fr) repeat(2, minmax(150px, 1fr)) auto; }
 .adjustment-form { grid-template-columns: minmax(220px, 1fr) minmax(260px, 2fr) auto; }
@@ -774,10 +776,16 @@ kbd,
 }
 
 button,
-input,
+input:where(:not([type="checkbox"]):not([type="radio"])),
 select,
 textarea {
   min-height: 2.75rem;
+}
+
+button,
+input,
+select,
+textarea {
   border-width: var(--rule-thin);
   border-radius: var(--radius-sm);
   outline: var(--rule-strong) solid transparent;
@@ -1920,7 +1928,7 @@ td {
 
 @media (pointer: coarse) {
   button,
-  input,
+  input:where(:not([type="checkbox"]):not([type="radio"])),
   select,
   textarea {
     min-height: 3rem;
