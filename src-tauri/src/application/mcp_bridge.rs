@@ -196,7 +196,7 @@ fn write_connection_file(path: &Path, port: u16, token: &str) -> Result<(), Stri
         fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))
             .map_err(|_| "Could not protect local MCP settings".to_owned())?;
     }
-    if let Err(_) = fs::rename(&temporary, path) {
+    if fs::rename(&temporary, path).is_err() {
         let _ = fs::remove_file(&temporary);
         return Err("Could not activate local MCP settings".to_owned());
     }

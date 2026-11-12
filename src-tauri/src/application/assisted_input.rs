@@ -972,7 +972,7 @@ mod tests {
         let preview = store
             .preview(&connection, BUSINESS_BOOK_ID, InputFormat::Json, &json, &[])
             .unwrap();
-        assert!(preview.warnings.len() > 0);
+        assert!(!preview.warnings.is_empty());
         assert!(store
             .commit(
                 &mut connection,

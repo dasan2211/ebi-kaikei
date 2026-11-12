@@ -35,6 +35,8 @@ Rustのハードリンク拒否テストは、制限環境でリンク作成自�
 
 `cargo clippy --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`は、今回変更していない`assistant.rs`、`mcp_bridge.rs`、`assisted_input.rs`にある既存4件（引数数、冗長なパターン、参照のclone、lenとゼロの比較）により失敗した。既存警告を抑止するコード変更は行っていない。Rustの対象テストによるコンパイルと`cargo fmt --check`は成功した。
 
+2026-11-13追記：上記4件を、証憑参照設定の引数整理とRust標準の簡潔な表記への変更で解消した。同じClippyコマンドが警告をエラー扱いにする設定のまま成功し、関連するAI入力補助7件・MCP6件・入力検証2件の単体テストも成功した。警告の抑止設定は追加していない。
+
 Linux実機と物理的な電源断は未検証。Windowsでのファイル書込み・再起動・コピー／設定公開失敗時のロールバックと、Unixのディレクトリ同期の実装順序を検証範囲とした。
 
 SettingsPageとTauriアダプターを対象としたカバレッジは、statements 83.57%、branches 81.37%、functions 82.26%、lines 86.47%。コマンドは次のとおり。

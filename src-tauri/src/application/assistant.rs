@@ -429,9 +429,11 @@ pub fn generate(
             let tool_output = match call_tool(
                 database,
                 book_id,
-                &settings,
-                &approved_paths,
-                send_evidence_contents,
+                EvidenceAccess {
+                    settings: &settings,
+                    approved_paths: &approved_paths,
+                    can_read_files: send_evidence_contents,
+                },
                 name,
                 &arguments,
                 &mut proposal,
@@ -497,16 +499,25 @@ fn request_completion(
     serde_json::from_slice(&bytes).map_err(|_| validation("AI provider returned invalid JSON"))
 }
 
+struct EvidenceAccess<'a> {
+    settings: &'a AssistantSettings,
+    approved_paths: &'a HashSet<String>,
+    can_read_files: bool,
+}
+
 fn call_tool(
     database: &Database,
     book_id: &str,
-    settings: &AssistantSettings,
-    approved_paths: &HashSet<String>,
-    can_read_files: bool,
+    evidence_access: EvidenceAccess<'_>,
     name: &str,
     arguments: &Value,
     proposal: &mut Option<String>,
 ) -> AppResult<Value> {
+    let EvidenceAccess {
+        settings,
+        approved_paths,
+        can_read_files,
+    } = evidence_access;
     match name {
         "list_accounts" => serde_json::to_value(list_accounts(database, book_id)?)
             .map_err(|_| validation("Could not encode account list")),
@@ -1085,7 +1096,7 @@ mod tests {
             &database,
             "book-business-income",
             "Turn this into a draft",
-            &[invoice_path.clone()],
+            std::slice::from_ref(&invoice_path),
             false,
         );
         env::remove_var("EBI_KAIKEI_TEST_ASSISTANT_KEY");
