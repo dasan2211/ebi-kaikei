@@ -34,6 +34,7 @@ use crate::{
             ReportPageRequest, TrialBalance,
         },
     },
+    error::AppError,
     repository::{
         account_repository, book_repository, journal_repository, journal_template_repository,
         phase4_repository, reconciliation_repository, reports_repository,
@@ -881,20 +882,15 @@ pub async fn export_journal_book_csv(
 ) -> Result<ExportedFile, String> {
     let database = database.inner().clone();
     run_blocking(move || {
-        let document = {
-            let connection = database
-                .connection
-                .lock()
-                .map_err(|_| "Unable to access internal state".to_owned())?;
-            csv_export::journal_book(&connection, &book_id, &request)
-                .map_err(|error| error.to_string())?
-        };
         let directory = app
             .path()
             .download_dir()
             .map_err(|error| error.to_string())?;
-        csv_export::write_to_directory(&directory, "journal", document)
-            .map_err(|error| error.to_string())
+        csv_export::write_to_directory(&directory, "journal", |output| {
+            let connection = database.connection.lock().map_err(|_| AppError::State)?;
+            csv_export::write_journal_book(&connection, &book_id, &request, output)
+        })
+        .map_err(|error| error.to_string())
     })
     .await
 }
@@ -908,20 +904,15 @@ pub async fn export_general_ledger_csv(
 ) -> Result<ExportedFile, String> {
     let database = database.inner().clone();
     run_blocking(move || {
-        let document = {
-            let connection = database
-                .connection
-                .lock()
-                .map_err(|_| "Unable to access internal state".to_owned())?;
-            csv_export::general_ledger(&connection, &book_id, &request)
-                .map_err(|error| error.to_string())?
-        };
         let directory = app
             .path()
             .download_dir()
             .map_err(|error| error.to_string())?;
-        csv_export::write_to_directory(&directory, "general-ledger", document)
-            .map_err(|error| error.to_string())
+        csv_export::write_to_directory(&directory, "general-ledger", |output| {
+            let connection = database.connection.lock().map_err(|_| AppError::State)?;
+            csv_export::write_general_ledger(&connection, &book_id, &request, output)
+        })
+        .map_err(|error| error.to_string())
     })
     .await
 }
@@ -935,20 +926,15 @@ pub async fn export_trial_balance_csv(
 ) -> Result<ExportedFile, String> {
     let database = database.inner().clone();
     run_blocking(move || {
-        let document = {
-            let connection = database
-                .connection
-                .lock()
-                .map_err(|_| "Unable to access internal state".to_owned())?;
-            csv_export::trial_balance(&connection, &book_id, &request)
-                .map_err(|error| error.to_string())?
-        };
         let directory = app
             .path()
             .download_dir()
             .map_err(|error| error.to_string())?;
-        csv_export::write_to_directory(&directory, "trial-balance", document)
-            .map_err(|error| error.to_string())
+        csv_export::write_to_directory(&directory, "trial-balance", |output| {
+            let connection = database.connection.lock().map_err(|_| AppError::State)?;
+            csv_export::write_trial_balance(&connection, &book_id, &request, output)
+        })
+        .map_err(|error| error.to_string())
     })
     .await
 }

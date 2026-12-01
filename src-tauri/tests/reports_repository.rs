@@ -537,6 +537,27 @@ fn trial_balance_calculates_opening_movements_and_closing_balances() {
     assert_eq!(result.totals.closing_debit_minor, 1_000);
     assert_eq!(result.totals.closing_credit_minor, 1_000);
     assert_eq!(result.difference_minor, 0);
+
+    for (keyword, offset, expected_count) in [("現金", 1, 1), ("該当なし", 0, 0)] {
+        let empty_page = reports_repository::get_trial_balance(
+            &connection,
+            BUSINESS_BOOK_ID,
+            &ReportPageRequest {
+                start_date: Some("2026-01-01".to_owned()),
+                end_date: Some("2026-12-31".to_owned()),
+                query: Some(keyword.to_owned()),
+                ..page_request(2, offset)
+            },
+        )
+        .expect("検索結果が空でも試算表を取得");
+        assert!(empty_page.items.is_empty());
+        assert_eq!(empty_page.total, expected_count);
+        assert_eq!(
+            serde_json::to_value(empty_page.totals).unwrap(),
+            serde_json::to_value(&result.totals).unwrap()
+        );
+        assert_eq!(empty_page.difference_minor, result.difference_minor);
+    }
 }
 
 #[test]
@@ -817,4 +838,53 @@ fn csv_exports_use_the_same_filtered_report_data() {
     let trial = csv_export::trial_balance(&connection, BUSINESS_BOOK_ID, &page_request(1, 999))
         .expect("export trial balance CSV");
     assert_eq!(trial.row_count, 2);
+}
+
+#[test]
+fn csv_exports_preserve_the_reports_integer_overflow_checks() {
+    let (_directory, mut connection) = setup();
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-08-13",
+        "maximum amount",
+        Side::Debit,
+        i64::MAX,
+    );
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-08-14",
+        "another debit account",
+        Side::Credit,
+        1,
+    );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
+    let error = csv_export::trial_balance(&connection, BUSINESS_BOOK_ID, &page_request(1, 0))
+        .err()
+        .expect("the export must detect the same overflow across accounts as the trial balance");
+    assert!(error.to_string().contains("integer overflow"));
+
+    save_cash_entry(
+        &mut connection,
+        BUSINESS_BOOK_ID,
+        "2026-08-15",
+        "another cash debit",
+        Side::Debit,
+        1,
+    );
+    post_book_entries(&connection, BUSINESS_BOOK_ID);
+    let request = GeneralLedgerRequest {
+        account_id: "account-cash".to_owned(),
+        start_date: None,
+        end_date: None,
+        status: None,
+        query: Some("no match".to_owned()),
+        limit: None,
+        offset: None,
+    };
+    let error = csv_export::general_ledger(&connection, BUSINESS_BOOK_ID, &request)
+        .err()
+        .expect("the export must detect the same overflow as the ledger");
+    assert!(error.to_string().contains("integer overflow"));
 }

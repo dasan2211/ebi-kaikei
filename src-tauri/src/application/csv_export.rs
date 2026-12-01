@@ -6,10 +6,12 @@ use crate::{
 use chrono::Local;
 use rusqlite::Connection;
 use serde::Serialize;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{BufWriter, Write},
+    path::Path,
+};
 use uuid::Uuid;
-
-const EXPORT_PAGE_SIZE: u32 = 500;
 
 pub struct CsvDocument {
     pub content: String,
@@ -29,9 +31,34 @@ pub fn journal_book(
     book_id: &str,
     request: &ReportPageRequest,
 ) -> AppResult<CsvDocument> {
-    let mut content = String::from("\u{feff}");
+    collect_document(|output| write_journal_book(connection, book_id, request, output))
+}
+
+pub fn general_ledger(
+    connection: &Connection,
+    book_id: &str,
+    request: &GeneralLedgerRequest,
+) -> AppResult<CsvDocument> {
+    collect_document(|output| write_general_ledger(connection, book_id, request, output))
+}
+
+pub fn trial_balance(
+    connection: &Connection,
+    book_id: &str,
+    request: &ReportPageRequest,
+) -> AppResult<CsvDocument> {
+    collect_document(|output| write_trial_balance(connection, book_id, request, output))
+}
+
+pub fn write_journal_book(
+    connection: &Connection,
+    book_id: &str,
+    request: &ReportPageRequest,
+    output: &mut dyn Write,
+) -> AppResult<usize> {
+    output.write_all("\u{feff}".as_bytes())?;
     push_row(
-        &mut content,
+        output,
         &[
             "transaction_date",
             "entry_id",
@@ -45,52 +72,26 @@ pub fn journal_book(
             "memo",
             "tax_code_id",
         ],
-    );
+    )?;
 
-    let mut offset = 0;
     let mut row_count = 0;
-    loop {
-        let page_request = paged_report_request(request, offset);
-        let page = reports_repository::list_journal_book(connection, book_id, &page_request)?;
-        let item_count = page.items.len();
-        for entry in page.items {
-            for line in entry.lines {
-                push_owned_row(
-                    &mut content,
-                    &[
-                        entry.transaction_date.clone(),
-                        entry.id.clone(),
-                        entry.status.clone(),
-                        entry.description.clone(),
-                        line.line_number.to_string(),
-                        line.side,
-                        line.account_code,
-                        line.account_name,
-                        line.amount_minor.to_string(),
-                        line.memo.unwrap_or_default(),
-                        line.tax_code_id.unwrap_or_default(),
-                    ],
-                );
-                row_count += 1;
-            }
-        }
-        if item_count == 0 || offset as i64 + item_count as i64 >= page.total {
-            break;
-        }
-        offset = offset.saturating_add(item_count as u32);
-    }
-
-    Ok(CsvDocument { content, row_count })
+    reports_repository::visit_journal_book_csv_rows(connection, book_id, request, |fields| {
+        push_row(output, fields)?;
+        row_count += 1;
+        Ok(())
+    })?;
+    Ok(row_count)
 }
 
-pub fn general_ledger(
+pub fn write_general_ledger(
     connection: &Connection,
     book_id: &str,
     request: &GeneralLedgerRequest,
-) -> AppResult<CsvDocument> {
-    let mut content = String::from("\u{feff}");
+    output: &mut dyn Write,
+) -> AppResult<usize> {
+    output.write_all("\u{feff}".as_bytes())?;
     push_row(
-        &mut content,
+        output,
         &[
             "transaction_date",
             "entry_id",
@@ -102,56 +103,39 @@ pub fn general_ledger(
             "balance_minor",
             "memo",
         ],
-    );
+    )?;
 
-    let mut offset = 0;
     let mut row_count = 0;
-    loop {
-        let page_request = GeneralLedgerRequest {
-            account_id: request.account_id.clone(),
-            start_date: request.start_date.clone(),
-            end_date: request.end_date.clone(),
-            status: request.status.clone(),
-            query: request.query.clone(),
-            limit: Some(EXPORT_PAGE_SIZE),
-            offset: Some(offset),
-        };
-        let page = reports_repository::list_general_ledger(connection, book_id, &page_request)?;
-        let item_count = page.items.len();
-        for row in page.items {
-            push_owned_row(
-                &mut content,
-                &[
-                    row.transaction_date,
-                    row.entry_id,
-                    row.status,
-                    row.description,
-                    row.line_number.to_string(),
-                    row.debit_amount_minor.to_string(),
-                    row.credit_amount_minor.to_string(),
-                    row.balance_minor.to_string(),
-                    row.memo.unwrap_or_default(),
-                ],
-            );
-            row_count += 1;
-        }
-        if item_count == 0 || offset as i64 + item_count as i64 >= page.total {
-            break;
-        }
-        offset = offset.saturating_add(item_count as u32);
-    }
-
-    Ok(CsvDocument { content, row_count })
+    reports_repository::visit_general_ledger_csv_rows(connection, book_id, request, |row| {
+        push_row(
+            output,
+            &[
+                &row.transaction_date,
+                &row.entry_id,
+                &row.status,
+                &row.description,
+                &row.line_number.to_string(),
+                &row.debit_amount_minor.to_string(),
+                &row.credit_amount_minor.to_string(),
+                &row.balance_minor.to_string(),
+                row.memo.as_deref().unwrap_or_default(),
+            ],
+        )?;
+        row_count += 1;
+        Ok(())
+    })?;
+    Ok(row_count)
 }
 
-pub fn trial_balance(
+pub fn write_trial_balance(
     connection: &Connection,
     book_id: &str,
     request: &ReportPageRequest,
-) -> AppResult<CsvDocument> {
-    let mut content = String::from("\u{feff}");
+    output: &mut dyn Write,
+) -> AppResult<usize> {
+    output.write_all("\u{feff}".as_bytes())?;
     push_row(
-        &mut content,
+        output,
         &[
             "account_code",
             "account_name",
@@ -163,44 +147,34 @@ pub fn trial_balance(
             "closing_debit_minor",
             "closing_credit_minor",
         ],
-    );
+    )?;
 
-    let mut offset = 0;
     let mut row_count = 0;
-    loop {
-        let page_request = paged_report_request(request, offset);
-        let page = reports_repository::get_trial_balance(connection, book_id, &page_request)?;
-        let item_count = page.items.len();
-        for row in page.items {
-            push_owned_row(
-                &mut content,
-                &[
-                    row.account_code,
-                    row.account_name,
-                    row.account_type,
-                    row.opening_debit_minor.to_string(),
-                    row.opening_credit_minor.to_string(),
-                    row.period_debit_minor.to_string(),
-                    row.period_credit_minor.to_string(),
-                    row.closing_debit_minor.to_string(),
-                    row.closing_credit_minor.to_string(),
-                ],
-            );
-            row_count += 1;
-        }
-        if item_count == 0 || offset as i64 + item_count as i64 >= page.total {
-            break;
-        }
-        offset = offset.saturating_add(item_count as u32);
-    }
-
-    Ok(CsvDocument { content, row_count })
+    reports_repository::visit_trial_balance_csv_rows(connection, book_id, request, |row| {
+        push_row(
+            output,
+            &[
+                &row.account_code,
+                &row.account_name,
+                &row.account_type,
+                &row.opening_debit_minor.to_string(),
+                &row.opening_credit_minor.to_string(),
+                &row.period_debit_minor.to_string(),
+                &row.period_credit_minor.to_string(),
+                &row.closing_debit_minor.to_string(),
+                &row.closing_credit_minor.to_string(),
+            ],
+        )?;
+        row_count += 1;
+        Ok(())
+    })?;
+    Ok(row_count)
 }
 
 pub fn write_to_directory(
     directory: &Path,
     report_name: &str,
-    document: CsvDocument,
+    write_csv: impl FnOnce(&mut dyn Write) -> AppResult<usize>,
 ) -> AppResult<ExportedFile> {
     fs::create_dir_all(directory)?;
     let timestamp = Local::now().format("%Y%m%d-%H%M%S");
@@ -211,50 +185,56 @@ pub fn write_to_directory(
     );
     let path = directory.join(&file_name);
     let temporary_path = directory.join(format!(".{file_name}.tmp"));
-    fs::write(&temporary_path, document.content.as_bytes())?;
-    fs::rename(&temporary_path, &path)?;
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary_path)?;
+    let write_result = {
+        let mut output = BufWriter::new(file);
+        write_csv(&mut output).and_then(|row_count| {
+            output.flush()?;
+            Ok(row_count)
+        })
+    };
+    let publish_result = write_result.and_then(|row_count| {
+        fs::rename(&temporary_path, &path)?;
+        Ok(row_count)
+    });
+    if publish_result.is_err() {
+        let _ = fs::remove_file(&temporary_path);
+    }
 
     Ok(ExportedFile {
         path: path.to_string_lossy().into_owned(),
         file_name,
-        row_count: document.row_count,
+        row_count: publish_result?,
     })
 }
 
-fn paged_report_request(request: &ReportPageRequest, offset: u32) -> ReportPageRequest {
-    ReportPageRequest {
-        start_date: request.start_date.clone(),
-        end_date: request.end_date.clone(),
-        status: request.status.clone(),
-        query: request.query.clone(),
-        limit: Some(EXPORT_PAGE_SIZE),
-        offset: Some(offset),
-    }
+fn collect_document(
+    write_csv: impl FnOnce(&mut dyn Write) -> AppResult<usize>,
+) -> AppResult<CsvDocument> {
+    let mut bytes = Vec::new();
+    let row_count = write_csv(&mut bytes)?;
+    let content = String::from_utf8(bytes).expect("CSV formatting only writes UTF-8");
+    Ok(CsvDocument { content, row_count })
 }
 
-fn push_owned_row(output: &mut String, fields: &[String]) {
-    let borrowed = fields.iter().map(String::as_str).collect::<Vec<_>>();
-    push_row(output, &borrowed);
-}
-
-fn push_row(output: &mut String, fields: &[&str]) {
+fn push_row(output: &mut dyn Write, fields: &[&str]) -> AppResult<()> {
     for (index, field) in fields.iter().enumerate() {
         if index > 0 {
-            output.push(',');
+            output.write_all(b",")?;
         }
-        push_field(output, field);
+        if field.contains([',', '"', '\r', '\n']) {
+            output.write_all(b"\"")?;
+            output.write_all(field.replace('"', "\"\"").as_bytes())?;
+            output.write_all(b"\"")?;
+        } else {
+            output.write_all(field.as_bytes())?;
+        }
     }
-    output.push_str("\r\n");
-}
-
-fn push_field(output: &mut String, field: &str) {
-    if field.contains([',', '"', '\r', '\n']) {
-        output.push('"');
-        output.push_str(&field.replace('"', "\"\""));
-        output.push('"');
-    } else {
-        output.push_str(field);
-    }
+    output.write_all(b"\r\n")?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -263,13 +243,14 @@ mod tests {
 
     #[test]
     fn csv_fields_quote_delimiters_quotes_and_newlines() {
-        let mut output = String::new();
+        let mut output = Vec::new();
         push_row(
             &mut output,
             &["plain", "comma,value", "say \"hello\"", "two\nlines"],
-        );
+        )
+        .unwrap();
         assert_eq!(
-            output,
+            String::from_utf8(output).unwrap(),
             "plain,\"comma,value\",\"say \"\"hello\"\"\",\"two\nlines\"\r\n"
         );
     }
@@ -277,14 +258,10 @@ mod tests {
     #[test]
     fn writing_a_document_uses_a_unique_csv_name() {
         let directory = tempfile::tempdir().expect("temporary directory");
-        let result = write_to_directory(
-            directory.path(),
-            "journal",
-            CsvDocument {
-                content: "\u{feff}header\r\n".to_owned(),
-                row_count: 3,
-            },
-        )
+        let result = write_to_directory(directory.path(), "journal", |output| {
+            output.write_all("\u{feff}header\r\n".as_bytes())?;
+            Ok(3)
+        })
         .expect("write CSV");
 
         assert!(directory.path().join(&result.file_name).is_file());
