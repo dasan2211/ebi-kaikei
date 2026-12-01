@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ReportFilters, type ReportFilterValue } from "../components/ReportFilters";
 import { ReportExportButton } from "../components/ReportExportButton";
 import { ReportPagination } from "../components/ReportPagination";
@@ -20,10 +20,14 @@ function amount(value: number, emptyLabel: string): string {
 export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fiscalYear: number }) {
   const { t } = useI18n();
   const [filters, setFilters] = useState(() => initialFilters(fiscalYear));
+  const [settledQuery, setSettledQuery] = useState("");
+  const settledQueryRef = useRef("");
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<TrialBalanceData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const searchPending = filters.query !== settledQuery;
+  const visibleData = loading || error || searchPending ? null : data;
 
   useEffect(() => {
     let active = true;
@@ -31,7 +35,7 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
       startDate: filters.startDate || undefined,
       endDate: filters.endDate || undefined,
       status: filters.status || undefined,
-      query: filters.query.trim() || undefined,
+      query: settledQuery.trim() || undefined,
       limit: PAGE_SIZE,
       offset
     })
@@ -39,12 +43,31 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [bookId, filters, offset]);
+  }, [bookId, filters.startDate, filters.endDate, filters.status, settledQuery, offset]);
 
   function handleFilterChange(value: ReportFilterValue) {
+    setFilters(value);
+    const requestCriteriaChanged = value.startDate !== filters.startDate
+      || value.endDate !== filters.endDate
+      || value.status !== filters.status;
+    if (!requestCriteriaChanged) {
+      if (value.query !== filters.query) setError(null);
+      return;
+    }
+
     setLoading(true);
     setError(null);
-    setFilters(value);
+    setOffset(0);
+    settledQueryRef.current = value.query;
+    setSettledQuery(value.query);
+  }
+
+  function handleSearchSettled(query: string) {
+    if (settledQueryRef.current === query) return;
+    settledQueryRef.current = query;
+    setSettledQuery(query);
+    setLoading(true);
+    setError(null);
     setOffset(0);
   }
 
@@ -55,7 +78,7 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
   }
 
   const emptyLabel = t("common.not_available");
-  const isBalanced = data?.differenceMinor === 0;
+  const isBalanced = visibleData?.differenceMinor === 0;
 
   return (
     <section className="page" aria-labelledby="trial-balance-title">
@@ -64,23 +87,23 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
         <div className="report-heading-actions">
           <div className={isBalanced ? "balance-chip balanced" : "balance-chip"} aria-live="polite">
             <span className="status-dot" aria-hidden="true" />
-            {!data ? t("trial_balance.calculating") : isBalanced ? t("trial_balance.balanced") : t("trial_balance.difference", { amount: formatYen(data.differenceMinor) })}
+            {!visibleData ? t("trial_balance.calculating") : isBalanced ? t("trial_balance.balanced") : t("trial_balance.difference", { amount: formatYen(visibleData.differenceMinor) })}
           </div>
-          <ReportExportButton onExport={() => exportTrialBalanceCsv(bookId, {
+          <ReportExportButton disabled={loading || searchPending || Boolean(error)} onExport={() => exportTrialBalanceCsv(bookId, {
             startDate: filters.startDate || undefined,
             endDate: filters.endDate || undefined,
             status: filters.status || undefined,
-            query: filters.query.trim() || undefined
+            query: settledQuery.trim() || undefined
           })} />
         </div>
       </div>
 
       <div className="table-card report-card trial-balance-card">
-        <div className="table-toolbar"><ReportFilters value={filters} onChange={handleFilterChange} /><span className="row-count">{t("trial_balance.count", { count: data?.total ?? 0 })}</span></div>
-        {error ? <p className="error-banner" role="alert">{t("trial_balance.load_error", { error })}</p> : null}
-        {loading ? <p className="report-message" role="status">{t("reports.loading")}</p> : null}
-        {!loading && !error && data?.items.length === 0 ? <p className="report-message">{t("trial_balance.empty")}</p> : null}
-        {!loading && !error && data && data.items.length > 0 ? (
+        <div className="table-toolbar"><ReportFilters value={filters} onChange={handleFilterChange} onSearchSettled={handleSearchSettled} /><span className="row-count">{t("trial_balance.count", { count: visibleData?.total ?? 0 })}</span></div>
+        {error && !searchPending ? <p className="error-banner" role="alert">{t("trial_balance.load_error", { error })}</p> : null}
+        {loading || searchPending ? <p className="report-message" role="status">{t("reports.loading")}</p> : null}
+        {!loading && !error && visibleData?.items.length === 0 ? <p className="report-message">{t("trial_balance.empty")}</p> : null}
+        {!loading && !error && visibleData && visibleData.items.length > 0 ? (
           <div className="table-scroll">
             <table className="trial-balance-table">
               <thead>
@@ -99,7 +122,7 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((row) => (
+                {visibleData.items.map((row) => (
                   <tr key={row.accountId}>
                     <td className="account-code">{row.accountCode}</td>
                     <td className="account-name">{row.accountName}</td>
@@ -116,18 +139,18 @@ export function TrialBalancePage({ bookId, fiscalYear }: { bookId: string; fisca
               <tfoot>
                 <tr>
                   <th colSpan={3}>{t("trial_balance.total")}</th>
-                  <td className="money-cell">{formatYen(data.totals.openingDebitMinor)}</td>
-                  <td className="money-cell">{formatYen(data.totals.openingCreditMinor)}</td>
-                  <td className="money-cell period-cell">{formatYen(data.totals.periodDebitMinor)}</td>
-                  <td className="money-cell period-cell">{formatYen(data.totals.periodCreditMinor)}</td>
-                  <td className="money-cell balance-cell">{formatYen(data.totals.closingDebitMinor)}</td>
-                  <td className="money-cell balance-cell">{formatYen(data.totals.closingCreditMinor)}</td>
+                  <td className="money-cell">{formatYen(visibleData.totals.openingDebitMinor)}</td>
+                  <td className="money-cell">{formatYen(visibleData.totals.openingCreditMinor)}</td>
+                  <td className="money-cell period-cell">{formatYen(visibleData.totals.periodDebitMinor)}</td>
+                  <td className="money-cell period-cell">{formatYen(visibleData.totals.periodCreditMinor)}</td>
+                  <td className="money-cell balance-cell">{formatYen(visibleData.totals.closingDebitMinor)}</td>
+                  <td className="money-cell balance-cell">{formatYen(visibleData.totals.closingCreditMinor)}</td>
                 </tr>
               </tfoot>
             </table>
           </div>
         ) : null}
-        {data ? <ReportPagination limit={data.limit} offset={data.offset} total={data.total} onPageChange={handlePageChange} /> : null}
+        {visibleData ? <ReportPagination limit={visibleData.limit} offset={visibleData.offset} total={visibleData.total} onPageChange={handlePageChange} /> : null}
       </div>
     </section>
   );

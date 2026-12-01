@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { JournalBookStatusLegend, JournalBookTable } from "../components/JournalBookTable";
 import { ReportFilters, type ReportFilterValue } from "../components/ReportFilters";
@@ -56,6 +56,8 @@ function parseAmount(value: string): number {
 export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId: string; fiscalYear: number; onResumeDraft?: (id:string)=>void }) {
   const { locale, t } = useI18n();
   const [filters, setFilters] = useState(() => initialFilters(fiscalYear));
+  const [settledQuery, setSettledQuery] = useState("");
+  const settledQueryRef = useRef("");
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<JournalBookPageData | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -73,7 +75,9 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
   const fiscalYearStart = `${fiscalYear}-01-01`;
   const fiscalYearEnd = `${fiscalYear}-12-31`;
   const isOutsideFiscalYear = (date: string) => date < fiscalYearStart || date > fiscalYearEnd;
-  const hasOutsideEntries = !loading && !error && data?.items.some((entry) => isOutsideFiscalYear(entry.transactionDate));
+  const searchPending = filters.query !== settledQuery;
+  const visibleData = loading || error || searchPending ? null : data;
+  const hasOutsideEntries = Boolean(visibleData?.items.some((entry) => isOutsideFiscalYear(entry.transactionDate)));
   const showFullDates = !filters.startDate || !filters.endDate
     || isOutsideFiscalYear(filters.startDate) || isOutsideFiscalYear(filters.endDate)
     || hasOutsideEntries === true;
@@ -92,7 +96,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
       startDate: filters.startDate || undefined,
       endDate: filters.endDate || undefined,
       status: filters.status || undefined,
-      query: filters.query.trim() || undefined,
+      query: settledQuery.trim() || undefined,
       limit: PAGE_SIZE,
       offset
     })
@@ -105,7 +109,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [bookId, filters, offset, reloadVersion]);
+  }, [bookId, filters.startDate, filters.endDate, filters.status, settledQuery, offset, reloadVersion]);
 
   const correctionTotals = useMemo(() => {
     if (!editing) return { debit: 0, credit: 0 };
@@ -116,9 +120,28 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
   }, [editing]);
 
   function handleFilterChange(value: ReportFilterValue) {
+    setFilters(value);
+    const requestCriteriaChanged = value.startDate !== filters.startDate
+      || value.endDate !== filters.endDate
+      || value.status !== filters.status;
+    if (!requestCriteriaChanged) {
+      if (value.query !== filters.query) setError(null);
+      return;
+    }
+
     setLoading(true);
     setError(null);
-    setFilters(value);
+    setOffset(0);
+    settledQueryRef.current = value.query;
+    setSettledQuery(value.query);
+  }
+
+  function handleSearchSettled(query: string) {
+    if (settledQueryRef.current === query) return;
+    settledQueryRef.current = query;
+    setSettledQuery(query);
+    setLoading(true);
+    setError(null);
     setOffset(0);
   }
 
@@ -229,8 +252,8 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
       <div className="page-heading">
         <div><p className="kicker">{t("journal_book.kicker")}</p><h1 id="journal-book-title">{t("journal_book.title")}</h1><p>{t("journal_book.subtitle")}</p></div>
         <div className="report-heading-actions">
-          <span className="report-count">{t("journal_book.count", { count: data?.total ?? 0 })}</span>
-          <ReportExportButton onExport={() => exportJournalBookCsv(bookId, {
+          <span className="report-count">{t("journal_book.count", { count: visibleData?.total ?? 0 })}</span>
+          <ReportExportButton disabled={loading || searchPending || Boolean(error)} onExport={() => exportJournalBookCsv(bookId, {
             startDate: filters.startDate || undefined,
             endDate: filters.endDate || undefined,
             status: filters.status || undefined,
@@ -246,8 +269,12 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
       <div className="table-card report-card">
         <div className="table-toolbar journal-book-toolbar">
           <div className="journal-book-filter-row">
-            <ReportFilters value={filters} onChange={handleFilterChange} />
-            <button type="button" className="secondary-button" onClick={() => handleFilterChange(initialFilters(fiscalYear))}>{t("journal_book.reset_filters")}</button>
+            <ReportFilters value={filters} onChange={handleFilterChange} onSearchSettled={handleSearchSettled} />
+            <button type="button" className="secondary-button" onClick={() => {
+              const nextFilters = initialFilters(fiscalYear);
+              handleFilterChange(nextFilters);
+              handleSearchSettled(nextFilters.query);
+            }}>{t("journal_book.reset_filters")}</button>
           </div>
           <div className="journal-book-display-options">
             <label className="journal-code-toggle">
@@ -263,12 +290,12 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
             <button type="button" className="secondary-button" onClick={() => handleFilterChange({ ...filters, startDate: fiscalYearStart, endDate: fiscalYearEnd })}>{t("journal_book.reset_fiscal_year")}</button>
           </div>
         ) : null}
-        {error ? <p className="error-banner" role="alert">{t("journal_book.load_error", { error })}</p> : null}
-        {loading ? <p className="report-message" role="status">{t("reports.loading")}</p> : null}
-        {!loading && !error && data?.items.length === 0 ? <p className="report-message">{t("journal_book.empty")}</p> : null}
-        {!loading && !error && data && data.items.length > 0 ? (
+        {error && !searchPending ? <p className="error-banner" role="alert">{t("journal_book.load_error", { error })}</p> : null}
+        {loading || searchPending ? <p className="report-message" role="status">{t("reports.loading")}</p> : null}
+        {!loading && !error && visibleData?.items.length === 0 ? <p className="report-message">{t("journal_book.empty")}</p> : null}
+        {!loading && !error && visibleData && visibleData.items.length > 0 ? (
           <JournalBookTable
-            entries={data.items}
+            entries={visibleData.items}
             fiscalYear={fiscalYear}
             showFullDates={showFullDates}
             showAccountCodes={showAccountCodes}
@@ -281,7 +308,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
             onDeleteDraft={(entry) => void actOnDraft(entry, true)}
           />
         ) : null}
-        {data ? <ReportPagination limit={data.limit} offset={data.offset} total={data.total} onPageChange={handlePageChange} /> : null}
+        {visibleData ? <ReportPagination limit={visibleData.limit} offset={visibleData.offset} total={visibleData.total} onPageChange={handlePageChange} /> : null}
       </div>
 
       {editing ? createPortal((

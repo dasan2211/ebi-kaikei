@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GeneralLedgerPage } from "./GeneralLedgerPage";
@@ -131,10 +131,154 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("report pages", () => {
+  it("waits for settled search input and waits for Japanese IME composition to finish", async () => {
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+    const search = screen.getByLabelText("reports.filters.search");
+    const initialCallCount = mocks.listJournalBook.mock.calls.length;
+
+    vi.useFakeTimers();
+    fireEvent.change(search, { target: { value: "売" } });
+    fireEvent.change(search, { target: { value: "売上" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount);
+
+    fireEvent.compositionStart(search);
+    fireEvent.change(search, { target: { value: "売上高" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount);
+
+    fireEvent.compositionEnd(search, { data: "高" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount + 1);
+    expect(mocks.listJournalBook).toHaveBeenLastCalledWith("book-1", expect.objectContaining({ query: "売上高", offset: 0 }));
+  });
+
+  it.each(["ledger", "trial balance"] as const)("debounces the %s search", async (report) => {
+    const request = report === "ledger" ? mocks.listGeneralLedger : mocks.getTrialBalance;
+    const renderReport = () => report === "ledger"
+      ? render(<GeneralLedgerPage bookId="book-1" fiscalYear={2026} />)
+      : render(<TrialBalancePage bookId="book-1" fiscalYear={2026} />);
+    renderReport();
+    await screen.findByText(report === "ledger" ? "現金売上" : "現金");
+    const initialCallCount = request.mock.calls.length;
+    vi.useFakeTimers();
+    fireEvent.change(screen.getByLabelText("reports.filters.search"), { target: { value: "現金" } });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(request).toHaveBeenCalledTimes(initialCallCount);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+    expect(request).toHaveBeenCalledTimes(initialCallCount + 1);
+    expect(request).toHaveBeenLastCalledWith("book-1", expect.objectContaining({ query: "現金", offset: 0 }));
+  });
+
+  it.each(["journal", "ledger", "trial balance"] as const)("keeps the %s page when a search is reverted before settling", async (report) => {
+    let request: ReturnType<typeof vi.fn>;
+    if (report === "journal") {
+      request = mocks.listJournalBook;
+      request.mockImplementation((_bookId, pageRequest) => Promise.resolve({
+        ...journalPage,
+        items: [{ ...journalPage.items[0], id: `entry-${pageRequest.offset}`, description: pageRequest.offset ? "2ページ目" : "現金売上" }],
+        total: 201,
+        offset: pageRequest.offset
+      }));
+      render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+      await screen.findByText("現金売上");
+    } else if (report === "ledger") {
+      request = mocks.listGeneralLedger;
+      request.mockImplementation((_bookId, pageRequest) => Promise.resolve({
+        ...ledgerPage,
+        items: ledgerPage.items.map((row) => ({ ...row, lineId: `line-${pageRequest.offset}`, description: pageRequest.offset ? "2ページ目" : "現金売上" })),
+        total: 201,
+        offset: pageRequest.offset
+      }));
+      render(<GeneralLedgerPage bookId="book-1" fiscalYear={2026} />);
+      await screen.findByText("現金売上");
+    } else {
+      request = mocks.getTrialBalance;
+      request.mockImplementation((_bookId, pageRequest) => Promise.resolve({
+        ...trialBalance,
+        items: [{ ...trialBalance.items[0], accountName: pageRequest.offset ? "2ページ目" : "現金" }],
+        total: 201,
+        offset: pageRequest.offset
+      }));
+      render(<TrialBalancePage bookId="book-1" fiscalYear={2026} />);
+      await screen.findByText("現金");
+    }
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "reports.pagination.next" }));
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith("book-1", expect.objectContaining({ offset: 100 })));
+    expect(await screen.findByText("2ページ目")).toBeInTheDocument();
+
+    const pageTwoCallCount = request.mock.calls.length;
+    const search = screen.getByLabelText("reports.filters.search");
+    vi.useFakeTimers();
+    fireEvent.change(search, { target: { value: "現金" } });
+    expect(screen.queryByRole("navigation", { name: "reports.pagination.aria_label" })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "reports.pagination.previous" })).toBeEnabled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(request).toHaveBeenCalledTimes(pageTwoCallCount);
+    expect(screen.getByText("2ページ目")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "売上" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(request).toHaveBeenCalledTimes(pageTwoCallCount);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(request).toHaveBeenCalledTimes(pageTwoCallCount + 1);
+    expect(request).toHaveBeenLastCalledWith("book-1", expect.objectContaining({ query: "売上", offset: 0 }));
+  });
+
+  it("applies a pending search together with a date change only once", async () => {
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+    const initialCallCount = mocks.listJournalBook.mock.calls.length;
+    vi.useFakeTimers();
+    fireEvent.change(screen.getByLabelText("reports.filters.search"), { target: { value: "売上" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    fireEvent.change(screen.getByLabelText("reports.filters.start_date"), { target: { value: "2026-02-01" } });
+
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount + 1);
+    expect(mocks.listJournalBook).toHaveBeenLastCalledWith("book-1", expect.objectContaining({
+      query: "売上", startDate: "2026-02-01", offset: 0
+    }));
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(mocks.listJournalBook).toHaveBeenCalledTimes(initialCallCount + 1);
+  });
+
+  it("hides stale ledger totals and pagination while a changed filter is loading", async () => {
+    let resolveNextRequest!: (page: typeof ledgerPage) => void;
+    mocks.listGeneralLedger
+      .mockResolvedValueOnce(ledgerPage)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNextRequest = resolve; }));
+    render(<GeneralLedgerPage bookId="book-1" fiscalYear={2026} />);
+    await screen.findByText("現金売上");
+
+    fireEvent.change(screen.getByLabelText("reports.filters.start_date"), { target: { value: "2026-02-01" } });
+
+    expect(screen.getByRole("status")).toHaveTextContent("reports.loading");
+    expect(screen.queryByText("現金売上")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "reports.pagination.aria_label" })).not.toBeInTheDocument();
+    const summary = document.querySelector(".ledger-summary");
+    expect(summary).toHaveTextContent("common.not_available");
+    expect(summary?.querySelectorAll("small")).toHaveLength(0);
+
+    await act(async () => { resolveNextRequest(ledgerPage); });
+    expect(await screen.findByText("現金売上")).toBeInTheDocument();
+  });
+
   it("opens each evidence link from its entry, including drafts and reversed entries", async () => {
     const user = userEvent.setup();
     const entry = journalPage.items[0];
