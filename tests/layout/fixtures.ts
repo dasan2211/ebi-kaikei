@@ -70,7 +70,7 @@ type LayoutFixturePayload = {
   setupStatus: SetupStatus;
   bookState: BookState;
   accounts: Account[];
-  entries: JournalBookEntry[];
+  entries: Omit<JournalBookEntry, "evidenceLinks">[];
   templates: JournalTemplate[];
   taxCodes: TaxCode[];
   fixedAssets: FixedAsset[];
@@ -139,7 +139,7 @@ function createFixture(locale: "ja" | "en"): LayoutFixturePayload {
     };
   };
 
-  const entries: JournalBookEntry[] = [
+  const entries: LayoutFixturePayload["entries"] = [
     {
       id: "entry-posted-office-supplies",
       transactionDate: "2026-08-13",
@@ -359,7 +359,7 @@ export async function installLayoutFixtures(
       const value = args[key];
       return value && typeof value === "object" ? value as Record<string, unknown> : {};
     };
-    const matchingEntries = (request: Record<string, unknown>): JournalBookEntry[] => {
+    const matchingEntries = (request: Record<string, unknown>) => {
       const startDate = typeof request.startDate === "string" ? request.startDate : "";
       const endDate = typeof request.endDate === "string" ? request.endDate : "";
       const status = typeof request.status === "string" ? request.status : "";
@@ -376,7 +376,18 @@ export async function installLayoutFixtures(
       const offset = typeof request.offset === "number" && request.offset >= 0 ? Math.floor(request.offset) : 0;
       return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
     };
-    const getJournalPage = (request: Record<string, unknown>): JournalBookPage => pageOf(matchingEntries(request), request);
+    const getJournalPage = (request: Record<string, unknown>): JournalBookPage => {
+      const page = pageOf(matchingEntries(request), request);
+      return {
+        ...page,
+        items: page.items.map((entry) => ({
+          ...entry,
+          evidenceLinks: appFixture.attachments
+            .filter((attachment) => attachment.entryId === entry.id && attachment.sourceType === "url")
+            .map((attachment) => ({ id: attachment.id, title: attachment.originalName }))
+        }))
+      };
+    };
     const getLedgerPage = (request: GeneralLedgerRequest): GeneralLedgerPage => {
       const account = accountForLine(request.accountId);
       const matched = matchingEntries(request);
@@ -518,7 +529,7 @@ export async function installLayoutFixtures(
           case "update_draft_entry": {
             const request = pick(args, "request") as unknown as DraftJournalEntry;
             const entryId = String(args.entryId ?? "layout-entry-updated");
-            const updated: JournalBookEntry = { id: entryId, transactionDate: request.transactionDate, description: request.description, status: "draft", sourceType: "manual", lines: toJournalLines(request.lines) };
+            const updated: LayoutFixturePayload["entries"][number] = { id: entryId, transactionDate: request.transactionDate, description: request.description, status: "draft", sourceType: "manual", lines: toJournalLines(request.lines) };
             const index = appFixture.entries.findIndex((entry) => entry.id === entryId);
             if (index >= 0) appFixture.entries[index] = updated;
             else appFixture.entries.unshift(updated);

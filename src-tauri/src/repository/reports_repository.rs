@@ -1,12 +1,13 @@
 use crate::{
     domain::reports::{
         DashboardSummary, GeneralLedgerPage, GeneralLedgerRequest, GeneralLedgerRow,
-        JournalBookEntry, JournalBookLine, JournalBookPage, LedgerAccount, ReportPageRequest,
-        TrialBalance, TrialBalanceRow, TrialBalanceTotals,
+        JournalBookEntry, JournalBookEvidenceLink, JournalBookLine, JournalBookPage, LedgerAccount,
+        ReportPageRequest, TrialBalance, TrialBalanceRow, TrialBalanceTotals,
     },
     error::{AppError, AppResult},
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 
 const REPORT_WHERE: &str = "
     je.book_id = ?1
@@ -217,6 +218,7 @@ pub fn list_journal_book(
                 status,
                 source_type,
                 lines: Vec::new(),
+                evidence_links: Vec::new(),
             });
         }
         items
@@ -224,6 +226,37 @@ pub fn list_journal_book(
             .expect("entry was just inserted")
             .lines
             .push(line);
+    }
+
+    if !items.is_empty() {
+        let entry_ids: Vec<&str> = items.iter().map(|entry| entry.id.as_str()).collect();
+        let mut statement = connection.prepare(
+            "SELECT link.entry_id, link.id, link.title
+             FROM json_each(?2) page_entry
+             JOIN evidence_links link ON link.entry_id = page_entry.value
+             WHERE link.book_id = ?1
+             ORDER BY link.created_at DESC, link.id DESC",
+        )?;
+        let links = statement.query_map(
+            params![book_id, serde_json::json!(entry_ids).to_string()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    JournalBookEvidenceLink {
+                        id: row.get(1)?,
+                        title: row.get(2)?,
+                    },
+                ))
+            },
+        )?;
+        let mut links_by_entry: HashMap<String, Vec<JournalBookEvidenceLink>> = HashMap::new();
+        for link in links {
+            let (entry_id, link) = link?;
+            links_by_entry.entry(entry_id).or_default().push(link);
+        }
+        for entry in &mut items {
+            entry.evidence_links = links_by_entry.remove(&entry.id).unwrap_or_default();
+        }
     }
 
     Ok(JournalBookPage {

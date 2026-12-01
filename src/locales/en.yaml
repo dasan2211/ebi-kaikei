@@ -422,10 +422,12 @@ journal_book:
   subtitle: Review entries by transaction date, with compound entries kept together.
   count: "{count} entries"
   load_error: "Could not load the journal book: {error}"
+  open_evidence_link_error: "Could not open the evidence link ({error})"
   empty: No journal entries match these filters.
   actions:
     edit: Edit
     delete: Delete
+    open_evidence_link: "Open evidence link ({title})"
     closing_repost: Reverse this entry and repost it from Closing
     unavailable: Only posted entries can be corrected
   edit:

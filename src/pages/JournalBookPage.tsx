@@ -6,7 +6,7 @@ import { ReportExportButton } from "../components/ReportExportButton";
 import { ReportPagination } from "../components/ReportPagination";
 import { useI18n } from "../i18n/context";
 import { formatYen, parseYenInput } from "../lib/money";
-import { deleteDraftEntry, postJournalEntry, exportJournalBookCsv, listAccounts, listJournalBook, reviseJournalEntry, reverseJournalEntry } from "../lib/tauri";
+import { deleteDraftEntry, postJournalEntry, exportJournalBookCsv, listAccounts, listJournalBook, openEvidenceLink, reviseJournalEntry, reverseJournalEntry } from "../lib/tauri";
 import type { Account } from "../types/account";
 import type { JournalSide } from "../types/journal";
 import type { JournalBookEntry, JournalBookPage as JournalBookPageData } from "../types/reports";
@@ -65,6 +65,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
   const [editing, setEditing] = useState<EditableEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JournalBookEntry | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const [showAccountCodes, setShowAccountCodes] = useState(false);
@@ -202,6 +203,15 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
     }
   }
 
+  async function handleOpenEvidenceLink(id: string) {
+    setEvidenceError(null);
+    try {
+      await openEvidenceLink(bookId, id);
+    } catch (reason) {
+      setEvidenceError(t("journal_book.open_evidence_link_error", { error: reason instanceof Error ? reason.message : String(reason) }));
+    }
+  }
+
   async function actOnDraft(entry:JournalBookEntry,remove:boolean) {
     if (actionPending || (remove && !window.confirm(t("journal_book.draft_delete_confirm")))) return;
     setActionPending(true);setActionError(null);setActionMessage(null);
@@ -231,6 +241,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
 
       {actionMessage ? <p className="action-banner success" role="status">{actionMessage}</p> : null}
       {actionError && !editing && !deleteTarget ? <p className="error-banner" role="alert">{actionError}</p> : null}
+      {evidenceError ? <p className="error-banner" role="alert">{evidenceError}</p> : null}
 
       <div className="table-card report-card">
         <div className="table-toolbar journal-book-toolbar">
@@ -262,6 +273,7 @@ export function JournalBookPage({ bookId, fiscalYear, onResumeDraft }: { bookId:
             showFullDates={showFullDates}
             showAccountCodes={showAccountCodes}
             actionPending={actionPending}
+            onOpenEvidenceLink={(id) => void handleOpenEvidenceLink(id)}
             onEdit={(entry) => { setActionError(null); setActionMessage(null); setEditing(toEditableEntry(entry)); }}
             onDelete={(entry) => { setActionError(null); setActionMessage(null); setDeleteTarget(entry); }}
             onResumeDraft={onResumeDraft}

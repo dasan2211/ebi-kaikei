@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   listAccounts: vi.fn(),
   listGeneralLedger: vi.fn(),
   listJournalBook: vi.fn(),
+  openEvidenceLink: vi.fn(),
   reviseJournalEntry: vi.fn(),
   reverseJournalEntry: vi.fn()
 }));
@@ -39,6 +40,7 @@ vi.mock("../lib/tauri", () => ({
   listAccountsForManagement: mocks.listAccounts,
   listGeneralLedger: mocks.listGeneralLedger,
   listJournalBook: mocks.listJournalBook,
+  openEvidenceLink: mocks.openEvidenceLink,
   reviseJournalEntry: mocks.reviseJournalEntry,
   reverseJournalEntry: mocks.reverseJournalEntry
 }));
@@ -50,6 +52,7 @@ const journalPage = {
     description: "現金売上",
     status: "posted",
     sourceType: "manual",
+    evidenceLinks: [],
     lines: [
       { id: "line-1", lineNumber: 1, accountId: "cash", accountCode: "1000", accountName: "現金", side: "debit", amountMinor: 1000, memo: "店頭" },
       { id: "line-2", lineNumber: 2, accountId: "sales", accountCode: "4000", accountName: "売上高", side: "credit", amountMinor: 1000, memo: null }
@@ -121,6 +124,7 @@ beforeEach(() => {
     { id: "cash", code: "1000", name: "現金", accountType: "asset", normalSide: "debit", isActive: true }
   ]);
   mocks.listJournalBook.mockReset().mockResolvedValue(journalPage);
+  mocks.openEvidenceLink.mockReset().mockResolvedValue(undefined);
   mocks.listGeneralLedger.mockReset().mockResolvedValue(ledgerPage);
   mocks.reviseJournalEntry.mockReset().mockResolvedValue({ reversalEntryId: "reversal-1", replacementEntryId: "replacement-1" });
   mocks.reverseJournalEntry.mockReset().mockResolvedValue({ reversalEntryId: "reversal-1", replacementEntryId: null });
@@ -131,6 +135,51 @@ afterEach(() => {
 });
 
 describe("report pages", () => {
+  it("opens each evidence link from its entry, including drafts and reversed entries", async () => {
+    const user = userEvent.setup();
+    const entry = journalPage.items[0];
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      total: 4,
+      items: [
+        entry,
+        { ...entry, id: "posted", description: "確定済み", evidenceLinks: [{ id: "posted-link", title: "領収書" }] },
+        { ...entry, id: "draft", description: "下書き", status: "draft", evidenceLinks: [{ id: "draft-invoice", title: "請求書" }, { id: "draft-receipt", title: "明細" }] },
+        { ...entry, id: "reversed", description: "取消済み", status: "reversed", evidenceLinks: [{ id: "reversed-link", title: "元の領収書" }] }
+      ]
+    });
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+    const noEvidence = within((await screen.findByText("現金売上")).closest("tr")!);
+    const openLink = "journal_book.actions.open_evidence_link";
+    expect(noEvidence.queryByRole("button", { name: openLink })).not.toBeInTheDocument();
+
+    for (const description of ["確定済み", "下書き", "取消済み"]) {
+      const row = within(screen.getByText(description).closest("tr")!);
+      for (const button of row.getAllByRole("button", { name: openLink })) {
+        await user.click(button);
+      }
+    }
+    expect(mocks.openEvidenceLink.mock.calls).toEqual([
+      ["book-1", "posted-link"],
+      ["book-1", "draft-invoice"],
+      ["book-1", "draft-receipt"],
+      ["book-1", "reversed-link"]
+    ]);
+  });
+
+  it("shows an error when the evidence URL cannot be opened", async () => {
+    const user = userEvent.setup();
+    mocks.listJournalBook.mockResolvedValue({
+      ...journalPage,
+      items: [{ ...journalPage.items[0], evidenceLinks: [{ id: "missing-link", title: "領収書" }] }]
+    });
+    mocks.openEvidenceLink.mockRejectedValueOnce("The evidence URL does not exist");
+    render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);
+
+    await user.click(await screen.findByRole("button", { name: "journal_book.actions.open_evidence_link" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("journal_book.open_evidence_link_error");
+  });
+
   it("年度内の日付を月日で表示し、科目番号を必要なときだけ表示できる", async () => {
     const user = userEvent.setup();
     render(<JournalBookPage bookId="book-1" fiscalYear={2026} />);

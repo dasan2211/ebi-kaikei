@@ -198,7 +198,14 @@
   gap: 5px;
 }
 
-.journal-book-table .journal-row-actions > button {
+.journal-evidence-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.journal-book-table :is(.journal-row-actions, .journal-evidence-links) > button {
   width: 40px;
   min-width: 40px;
   min-height: 40px;
@@ -215,7 +222,7 @@
   white-space: normal;
 }
 
-.journal-book-table .journal-row-actions > button:hover:not(:disabled) {
+.journal-book-table :is(.journal-row-actions, .journal-evidence-links) > button:hover:not(:disabled) {
   border-color: var(--green, var(--color-success));
   color: var(--green, var(--color-success));
 }

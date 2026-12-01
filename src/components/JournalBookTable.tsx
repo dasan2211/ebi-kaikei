@@ -1,3 +1,4 @@
+import { Link } from "lucide-react";
 import { formatYen } from "../lib/money";
 import type { JournalBookEntry, JournalBookLine, JournalEntryStatus } from "../types/reports";
 import { useI18n } from "../i18n/context";
@@ -9,6 +10,7 @@ type JournalBookTableProps = {
   showAccountCodes: boolean;
   fiscalYear: number;
   actionPending: boolean;
+  onOpenEvidenceLink: (id: string) => void;
   onEdit: (entry: JournalBookEntry) => void;
   onDelete: (entry: JournalBookEntry) => void;
   onResumeDraft?: (id: string) => void;
@@ -113,6 +115,7 @@ export function JournalBookTable({
   showAccountCodes,
   fiscalYear,
   actionPending,
+  onOpenEvidenceLink,
   onEdit,
   onDelete,
   onResumeDraft,
@@ -165,6 +168,18 @@ export function JournalBookTable({
                 <td className="journal-description-cell">
                   <strong>{entry.description}</strong>
                   <small className="entry-reference">{entry.id.slice(0, 8)}</small>
+                  {entry.evidenceLinks.length > 0 ? (
+                    <div className="journal-evidence-links">
+                      {entry.evidenceLinks.map((link) => {
+                        const label = t("journal_book.actions.open_evidence_link", { title: link.title });
+                        return (
+                          <button key={link.id} type="button" aria-label={label} title={label} onClick={() => onOpenEvidenceLink(link.id)}>
+                            <Link aria-hidden="true" size={18} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </td>
                 <td><SideLines lines={entry.lines.filter((line) => line.side === "debit")} showAccountCodes={showAccountCodes} /></td>
                 <td><SideLines lines={entry.lines.filter((line) => line.side === "credit")} showAccountCodes={showAccountCodes} /></td>

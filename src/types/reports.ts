@@ -28,6 +28,7 @@ export type JournalBookEntry = {
   status: JournalEntryStatus;
   sourceType: string;
   lines: JournalBookLine[];
+  evidenceLinks: { id: string; title: string }[];
 };
 
 export type JournalBookPage = {

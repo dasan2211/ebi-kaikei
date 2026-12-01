@@ -140,6 +140,13 @@ pub struct JournalBookLine {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct JournalBookEvidenceLink {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JournalBookEntry {
     pub id: String,
     pub transaction_date: String,
@@ -147,6 +154,7 @@ pub struct JournalBookEntry {
     pub status: String,
     pub source_type: String,
     pub lines: Vec<JournalBookLine>,
+    pub evidence_links: Vec<JournalBookEvidenceLink>,
 }
 
 #[derive(Debug, Clone, Serialize)]

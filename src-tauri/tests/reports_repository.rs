@@ -1,5 +1,5 @@
 use ebi_kaikei_lib::{
-    application::{csv_export, initial_setup},
+    application::{attachments, csv_export, initial_setup},
     database::open_database,
     domain::{
         book::{BUSINESS_BOOK_ID, MISCELLANEOUS_BOOK_ID},
@@ -24,7 +24,7 @@ fn save_cash_entry(
     description: &str,
     cash_side: Side,
     amount_minor: i64,
-) {
+) -> String {
     let other_side = if cash_side == Side::Debit {
         Side::Credit
     } else {
@@ -59,7 +59,7 @@ fn save_cash_entry(
             ],
         },
     )
-    .expect("仕訳を保存");
+    .expect("仕訳を保存")
 }
 
 fn page_request(limit: u32, offset: u32) -> ReportPageRequest {
@@ -176,7 +176,7 @@ fn dashboard_summary_reports_a_posted_balance_difference() {
 #[test]
 fn journal_book_is_separated_by_book_and_paginated_by_entry() {
     let (_directory, mut connection) = setup();
-    save_cash_entry(
+    let draft_id = save_cash_entry(
         &mut connection,
         BUSINESS_BOOK_ID,
         "2026-01-10",
@@ -184,7 +184,7 @@ fn journal_book_is_separated_by_book_and_paginated_by_entry() {
         Side::Debit,
         1_000,
     );
-    save_cash_entry(
+    let posted_id = save_cash_entry(
         &mut connection,
         BUSINESS_BOOK_ID,
         "2026-02-10",
@@ -192,7 +192,7 @@ fn journal_book_is_separated_by_book_and_paginated_by_entry() {
         Side::Debit,
         2_000,
     );
-    save_cash_entry(
+    let other_book_id = save_cash_entry(
         &mut connection,
         MISCELLANEOUS_BOOK_ID,
         "2026-03-10",
@@ -200,6 +200,31 @@ fn journal_book_is_separated_by_book_and_paginated_by_entry() {
         Side::Debit,
         3_000,
     );
+    journal_repository::post_entry(&mut connection, BUSINESS_BOOK_ID, &posted_id).unwrap();
+    let draft_link = attachments::add_link(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &draft_id,
+        "下書きの請求書",
+        "https://example.com/draft",
+    )
+    .unwrap();
+    let posted_link = attachments::add_link(
+        &connection,
+        BUSINESS_BOOK_ID,
+        &posted_id,
+        "確定済みの領収書",
+        "https://example.com/posted",
+    )
+    .unwrap();
+    attachments::add_link(
+        &connection,
+        MISCELLANEOUS_BOOK_ID,
+        &other_book_id,
+        "別帳簿の証憑",
+        "https://example.com/other-book",
+    )
+    .unwrap();
 
     let first_page =
         reports_repository::list_journal_book(&connection, BUSINESS_BOOK_ID, &page_request(1, 0))
@@ -213,7 +238,21 @@ fn journal_book_is_separated_by_book_and_paginated_by_entry() {
     assert_eq!(first_page.items[0].description, "事業売上2");
     assert_eq!(first_page.items[0].lines.len(), 2);
     assert_eq!(first_page.items[0].lines[0].account_name, "現金");
+    assert_eq!(first_page.items[0].status, "posted");
+    assert_eq!(first_page.items[0].evidence_links.len(), 1);
+    assert_eq!(first_page.items[0].evidence_links[0].id, posted_link.id);
+    assert_eq!(
+        first_page.items[0].evidence_links[0].title,
+        "確定済みの領収書"
+    );
     assert_eq!(second_page.items[0].description, "事業売上1");
+    assert_eq!(second_page.items[0].status, "draft");
+    assert_eq!(second_page.items[0].evidence_links.len(), 1);
+    assert_eq!(second_page.items[0].evidence_links[0].id, draft_link.id);
+    assert_eq!(
+        second_page.items[0].evidence_links[0].title,
+        "下書きの請求書"
+    );
 }
 
 #[test]
