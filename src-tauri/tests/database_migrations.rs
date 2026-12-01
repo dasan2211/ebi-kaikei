@@ -54,6 +54,102 @@ fn migration_creates_strict_accounting_tables_without_choosing_a_language() {
 }
 
 #[test]
+fn latest_migration_indexes_import_sources_and_removes_a_redundant_line_index() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("test.sqlite");
+    let mut connection = open_database(&path).expect("DBを初期化");
+    initial_setup::complete(&mut connection, "ja").expect("セットアップ");
+    connection
+        .execute_batch(
+            "INSERT INTO journal_entries (id, transaction_date, description, status, source_type, created_at, updated_at, book_id)
+             VALUES ('migration-entry', '2026-01-01', 'Preserved entry', 'draft', 'manual', '2026-01-01', '2026-01-01', 'book-business-income');
+             INSERT INTO journal_lines (id, entry_id, line_number, account_id, side, amount_minor, created_at)
+             VALUES ('migration-debit', 'migration-entry', 1, 'account-cash', 'debit', 10, '2026-01-01');
+             INSERT INTO journal_lines (id, entry_id, line_number, account_id, side, amount_minor, created_at)
+             VALUES ('migration-credit', 'migration-entry', 2, 'account-sales', 'credit', 10, '2026-01-01');
+             DROP INDEX idx_entries_book_csv_source_id;
+             DROP INDEX idx_entries_book_assisted_source_id;
+             CREATE INDEX idx_lines_entry ON journal_lines(entry_id, line_number);
+             PRAGMA user_version = 18;",
+        )
+        .expect("prepare version 18 database");
+    drop(connection);
+
+    let connection = open_database(&path).expect("version 18 DBを移行");
+
+    let schema_version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("read schema version");
+    let indexes: Vec<String> = connection
+        .prepare("SELECT name FROM pragma_index_list('journal_entries')")
+        .expect("prepare journal entry index query")
+        .query_map([], |row| row.get(0))
+        .expect("read journal entry indexes")
+        .collect::<Result<_, _>>()
+        .expect("collect journal entry indexes");
+    let line_index_exists: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_lines_entry'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("check redundant journal line index");
+    let line_unique_index_exists: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_index_list('journal_lines') WHERE origin = 'u'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("check journal line uniqueness constraint");
+    let line_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM journal_lines WHERE entry_id = 'migration-entry'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("check preserved journal lines");
+    let duplicate_line = connection.execute(
+        "INSERT INTO journal_lines (id, entry_id, line_number, account_id, side, amount_minor, created_at)
+         VALUES ('duplicate-line', 'migration-entry', 1, 'account-cash', 'debit', 10, '2026-01-01')",
+        [],
+    );
+    let csv_source_plan: Vec<String> = connection
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM journal_entries
+             WHERE book_id = ?1 AND source_type = 'csv_import' AND source_id = ?2",
+        )
+        .expect("prepare CSV source query plan")
+        .query_map(["book-business-income", "source-probe"], |row| row.get(3))
+        .expect("read CSV source query plan")
+        .collect::<Result<_, _>>()
+        .expect("collect CSV source query plan");
+    let assisted_source_plan: Vec<String> = connection
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM journal_entries
+             WHERE book_id = ?1 AND source_type = 'assisted_import' AND source_id = ?2",
+        )
+        .expect("prepare assisted source query plan")
+        .query_map(["book-business-income", "source-probe"], |row| row.get(3))
+        .expect("read assisted source query plan")
+        .collect::<Result<_, _>>()
+        .expect("collect assisted source query plan");
+
+    assert_eq!(schema_version, 19);
+    assert!(indexes.contains(&"idx_entries_book_csv_source_id".to_owned()));
+    assert!(indexes.contains(&"idx_entries_book_assisted_source_id".to_owned()));
+    assert_eq!(line_index_exists, 0);
+    assert_eq!(line_unique_index_exists, 1);
+    assert_eq!(line_count, 2);
+    assert!(duplicate_line.is_err());
+    assert!(csv_source_plan
+        .iter()
+        .any(|detail| detail.contains("idx_entries_book_csv_source_id")));
+    assert!(assisted_source_plan
+        .iter()
+        .any(|detail| detail.contains("idx_entries_book_assisted_source_id")));
+}
+
+#[test]
 fn japanese_setup_creates_year_end_accounts_in_one_transaction() {
     let directory = tempfile::tempdir().expect("一時ディレクトリを作成");
     let path = directory.path().join("test.sqlite");

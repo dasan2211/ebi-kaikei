@@ -616,8 +616,11 @@ pub fn validate_import_source_id(
     source_id: &str,
 ) -> AppResult<()> {
     let duplicate: i64 = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM journal_entries
-         WHERE book_id = ?1 AND (id = ?2 OR (source_type IN ('csv_import', 'assisted_import') AND source_id = ?2)))
+        "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE book_id = ?1 AND id = ?2)
+         OR EXISTS(SELECT 1 FROM journal_entries
+                   WHERE book_id = ?1 AND source_type = 'csv_import' AND source_id = ?2)
+         OR EXISTS(SELECT 1 FROM journal_entries
+                   WHERE book_id = ?1 AND source_type = 'assisted_import' AND source_id = ?2)
          OR EXISTS(SELECT 1 FROM assisted_import_receipts WHERE book_id = ?1 AND source_id = ?2)",
         params![book_id, source_id],
         |row| row.get(0),
@@ -636,8 +639,9 @@ pub fn validate_csv_source_id(
     source_id: &str,
 ) -> AppResult<()> {
     let duplicate: i64 = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM journal_entries
-         WHERE book_id = ?1 AND (id = ?2 OR (source_type = 'csv_import' AND source_id = ?2)))",
+        "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE book_id = ?1 AND id = ?2)
+         OR EXISTS(SELECT 1 FROM journal_entries
+                   WHERE book_id = ?1 AND source_type = 'csv_import' AND source_id = ?2)",
         params![book_id, source_id],
         |row| row.get(0),
     )?;

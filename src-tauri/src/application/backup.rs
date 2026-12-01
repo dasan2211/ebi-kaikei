@@ -994,6 +994,9 @@ mod tests {
                  DROP TRIGGER journal_lines_validate_tax_code;
                  DROP TABLE assisted_import_receipts;
                  DROP TABLE accounting_periods;
+                  DROP INDEX IF EXISTS idx_entries_book_csv_source_id;
+                  DROP INDEX IF EXISTS idx_entries_book_assisted_source_id;
+                  CREATE INDEX idx_lines_entry ON journal_lines(entry_id, line_number);
                  CREATE TRIGGER journal_lines_require_book_account
                  BEFORE INSERT ON journal_lines
                  WHEN NOT EXISTS (

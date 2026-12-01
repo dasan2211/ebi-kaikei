@@ -10,7 +10,7 @@ mod legacy;
 pub use connection_gate::{ConnectionGateError, RestoreGuard, SharedConnection};
 
 const BASELINE_MIGRATION: &str = include_str!("migrations/0001_init.sql");
-pub const LATEST_SCHEMA_VERSION: i64 = 18;
+pub const LATEST_SCHEMA_VERSION: i64 = 19;
 
 #[derive(Clone)]
 pub struct Database {
@@ -45,7 +45,7 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
     match version {
         0 => apply_migration(&mut connection, BASELINE_MIGRATION)?,
         1..=13 => legacy::upgrade(&mut connection, version)?,
-        14..=17 => {}
+        14..=18 => {}
         LATEST_SCHEMA_VERSION => {}
         version => {
             return Err(AppError::Validation(format!(
@@ -77,6 +77,12 @@ pub fn open_database(path: &Path) -> AppResult<Connection> {
         apply_migration(
             &mut connection,
             include_str!("migrations/0018_assisted_import_receipts.sql"),
+        )?;
+    }
+    if version < 19 {
+        apply_migration(
+            &mut connection,
+            include_str!("migrations/0019_import_source_indexes.sql"),
         )?;
     }
     crate::application::initial_setup::ensure_missing_accounts(&connection)?;
