@@ -12,6 +12,11 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(test)]
+thread_local! {
+    static BACKUP_VALIDATION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const BACKUP_PREFIX: &str = "ebi-kaikei-backup-";
 const AUTOMATIC_BACKUP_PREFIX: &str = "ebi-kaikei-auto-backup-";
 const PRE_RESTORE_PREFIX: &str = "ebi-kaikei-pre-restore-";
@@ -379,34 +384,60 @@ fn create_with_prefix(
     let final_path = directory.join(&file_name);
     let temporary_path = directory.join(format!(".{file_name}.tmp"));
 
-    connection.backup(MAIN_DB, &temporary_path, None)?;
-    if let Err(error) = validate_database(&temporary_path) {
-        let _ = fs::remove_file(&temporary_path);
-        return Err(error);
-    }
     let temporary_attachments = directory.join(format!(".{file_name}.attachments.tmp"));
     let final_attachments = backup_attachment_directory(&final_path);
-    if let Err(error) = copy_directory(
-        &attachment_directory(database_path)?,
-        &temporary_attachments,
-    ) {
-        let _ = fs::remove_file(&temporary_path);
-        return Err(error);
+    let mut attachments_published = false;
+    let mut database_published = false;
+    let result = (|| {
+        connection.backup(MAIN_DB, &temporary_path, None)?;
+        copy_directory(
+            &attachment_directory(database_path)?,
+            &temporary_attachments,
+        )?;
+        {
+            let staged =
+                Connection::open_with_flags(&temporary_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            // Publish a standalone SQLite file without WAL or shared-memory sidecars.
+            let mode: String =
+                staged.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
+            if mode != "delete" {
+                return Err(AppError::Validation(
+                    "Could not finalize the backup database".into(),
+                ));
+            }
+            validate_backup_bundle(&staged, &temporary_attachments)?;
+        }
+
+        // Publish the database last so backup listings never see an incomplete bundle.
+        fs::rename(&temporary_attachments, &final_attachments)?;
+        attachments_published = true;
+        fs::rename(&temporary_path, &final_path)?;
+        database_published = true;
+
+        backup_metadata(&final_path)?.ok_or_else(|| {
+            AppError::Validation("The backup file could not be read after creation".into())
+        })
+    })();
+
+    if result.is_err() {
+        let database_artifact = if database_published {
+            &final_path
+        } else {
+            &temporary_path
+        };
+        let _ = remove_database_files(database_artifact);
+
+        let attachment_artifact = if attachments_published {
+            &final_attachments
+        } else {
+            &temporary_attachments
+        };
+        if attachment_artifact.exists() {
+            let _ = fs::remove_dir_all(attachment_artifact);
+        }
     }
-    fs::rename(&temporary_path, &final_path)?;
-    if let Err(error) = fs::rename(&temporary_attachments, &final_attachments) {
-        let _ = fs::remove_file(&final_path);
-        let _ = fs::remove_dir_all(&temporary_attachments);
-        return Err(error.into());
-    }
-    if let Err(error) = validate_backup_bundle(&final_path) {
-        let _ = fs::remove_file(&final_path);
-        let _ = fs::remove_dir_all(&final_attachments);
-        return Err(error);
-    }
-    backup_metadata(&final_path)?.ok_or_else(|| {
-        AppError::Validation("The backup file could not be read after creation".into())
-    })
+
+    result
 }
 
 pub fn backup_directory(database_path: &Path) -> AppResult<PathBuf> {
@@ -528,18 +559,18 @@ fn validate_database(path: &Path) -> AppResult<()> {
     validate_connection(&connection)
 }
 
-fn validate_backup_bundle(path: &Path) -> AppResult<()> {
-    validate_backup_bundle_with_attachments(path, &backup_attachment_directory(path))
+fn validate_backup_bundle_with_attachments(path: &Path, attachments: &Path) -> AppResult<()> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    validate_backup_bundle(&connection, attachments)
 }
 
-fn validate_backup_bundle_with_attachments(path: &Path, attachments: &Path) -> AppResult<()> {
-    validate_database(path)?;
+fn validate_backup_bundle(connection: &Connection, attachments: &Path) -> AppResult<()> {
+    validate_connection(connection)?;
     if !attachments.is_dir() {
         return Err(AppError::Validation(
             "The backup attachment directory is missing".into(),
         ));
     }
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut statement = connection.prepare("SELECT storage_name, size_bytes FROM attachments")?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
@@ -566,6 +597,9 @@ fn validate_backup_bundle_with_attachments(path: &Path, attachments: &Path) -> A
 }
 
 fn validate_connection(connection: &Connection) -> AppResult<()> {
+    #[cfg(test)]
+    BACKUP_VALIDATION_CALLS.with(|calls| calls.set(calls.get() + 1));
+
     let quick_check: String = connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
     if quick_check != "ok" {
         return Err(AppError::Validation(format!(
@@ -972,8 +1006,10 @@ mod tests {
     }
     use super::*;
     use crate::{
+        application::attachments,
         application::initial_setup,
         database::open_database,
+        domain::book::BUSINESS_BOOK_ID,
         domain::journal_entry::{DraftJournalEntry, JournalLine, Side},
         repository::journal_repository,
     };
@@ -1018,6 +1054,129 @@ mod tests {
                  PRAGMA user_version = 16;",
             )
             .expect("mark backup as schema 16");
+    }
+
+    fn add_backup_test_attachment(
+        connection: &mut Connection,
+        database_path: &Path,
+        bytes: &[u8],
+    ) -> PathBuf {
+        let entry_id = journal_repository::save_draft(
+            connection,
+            BUSINESS_BOOK_ID,
+            &DraftJournalEntry {
+                transaction_date: "2026-06-01".into(),
+                description: "Attachment backup test".into(),
+                lines: vec![
+                    JournalLine {
+                        account_id: "account-cash".into(),
+                        side: Side::Debit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                    JournalLine {
+                        account_id: "account-sales".into(),
+                        side: Side::Credit,
+                        amount_minor: 100,
+                        memo: None,
+                        tax_code_id: None,
+                    },
+                ],
+            },
+        )
+        .expect("save attachment test entry");
+        attachments::add(
+            connection,
+            database_path,
+            BUSINESS_BOOK_ID,
+            &entry_id,
+            "receipt.pdf",
+            bytes,
+        )
+        .expect("add attachment");
+        let storage_name: String = connection
+            .query_row(
+                "SELECT storage_name FROM attachments WHERE entry_id = ?1",
+                [&entry_id],
+                |row| row.get(0),
+            )
+            .expect("get attachment storage name");
+        attachment_directory(database_path)
+            .expect("attachment directory")
+            .join(storage_name)
+    }
+
+    #[test]
+    fn backup_validates_the_complete_staged_bundle_once_before_publishing() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database_path = directory.path().join("accounting.sqlite");
+        let mut connection = open_database(&database_path).expect("open database");
+        initial_setup::complete(&mut connection, "en").expect("complete setup");
+        let attachment_bytes = b"%PDF-1.4\nbackup test\n%%EOF";
+        let attachment_path =
+            add_backup_test_attachment(&mut connection, &database_path, attachment_bytes);
+        assert!(attachment_path.is_file());
+
+        let backup_directory = directory.path().join("backups");
+        BACKUP_VALIDATION_CALLS.with(|calls| calls.set(0));
+        let backup = create_in_directory(&connection, &database_path, &backup_directory)
+            .expect("create complete backup");
+        let validation_calls = BACKUP_VALIDATION_CALLS.with(std::cell::Cell::get);
+
+        assert_eq!(validation_calls, 1);
+        let backup_path = backup_directory.join(&backup.file_name);
+        let backup_attachments = backup_attachment_directory(&backup_path);
+        assert_eq!(
+            fs::read(backup_attachments.join(attachment_path.file_name().unwrap()))
+                .expect("read backed-up attachment"),
+            attachment_bytes
+        );
+        assert_eq!(fs::read_dir(&backup_directory).unwrap().count(), 2);
+        validate_backup_bundle_with_attachments(&backup_path, &backup_attachments)
+            .expect("validate published backup");
+    }
+
+    #[test]
+    fn backup_rejects_missing_or_truncated_attachments_without_publishing_files() {
+        for attachment_state in ["missing", "truncated"] {
+            let directory = tempfile::tempdir().expect("temporary directory");
+            let database_path = directory.path().join("accounting.sqlite");
+            let mut connection = open_database(&database_path).expect("open database");
+            initial_setup::complete(&mut connection, "en").expect("complete setup");
+            let attachment_path = add_backup_test_attachment(
+                &mut connection,
+                &database_path,
+                b"%PDF-1.4\nbackup test\n%%EOF",
+            );
+            match attachment_state {
+                "missing" => fs::remove_file(&attachment_path).expect("remove attachment"),
+                "truncated" => fs::write(&attachment_path, b"short").expect("truncate attachment"),
+                _ => unreachable!(),
+            }
+
+            let backup_directory = directory.path().join("backups");
+            BACKUP_VALIDATION_CALLS.with(|calls| calls.set(0));
+            let result = create_in_directory(&connection, &database_path, &backup_directory);
+            let validation_calls = BACKUP_VALIDATION_CALLS.with(std::cell::Cell::get);
+
+            assert!(
+                result.is_err(),
+                "{attachment_state} attachment should fail validation"
+            );
+            assert_eq!(validation_calls, 1);
+            assert!(list_in_directory(&backup_directory)
+                .expect("list published backups")
+                .is_empty());
+            let remaining_files = fs::read_dir(&backup_directory)
+                .expect("read backup directory")
+                .map(|entry| entry.expect("backup directory entry").file_name())
+                .collect::<Vec<_>>();
+            assert!(
+                remaining_files.is_empty(),
+                "remaining files: {remaining_files:?}"
+            );
+        }
     }
 
     #[test]
